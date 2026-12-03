@@ -83,10 +83,31 @@ struct Item {
     last_used: i64,
 }
 
+/// 画像履歴の1件（PNG 本体は DB にあり、メモリには持たない）
+struct ImgItem {
+    id: i64,
+    w: i64,
+    h: i64,
+    bytes: i64,
+    pinned: bool,
+    last_used: i64,
+}
+
 pub struct Store {
     conn: Connection,
     items: Vec<Item>,
+    imgs: Vec<ImgItem>,
     max_items: usize,
+    max_images: usize,
+}
+
+pub fn fnv_bytes(b: &[u8]) -> u64 {
+    let mut h: u64 = 0xcbf29ce484222325;
+    for x in b {
+        h ^= *x as u64;
+        h = h.wrapping_mul(0x100000001b3);
+    }
+    h
 }
 
 fn now_ms() -> i64 {
@@ -97,7 +118,7 @@ fn now_ms() -> i64 {
 }
 
 impl Store {
-    pub fn open(path: &Path, max_items: usize) -> rusqlite::Result<Store> {
+    pub fn open(path: &Path, max_items: usize, max_images: usize) -> rusqlite::Result<Store> {
         let conn = Connection::open(path)?;
         conn.execute_batch(
             "PRAGMA journal_mode = WAL;
@@ -109,8 +130,34 @@ impl Store {
                 pinned INTEGER NOT NULL DEFAULT 0,
                 created_at INTEGER NOT NULL,
                 last_used_at INTEGER NOT NULL
+             );
+             CREATE TABLE IF NOT EXISTS images(
+                id INTEGER PRIMARY KEY,
+                hash INTEGER NOT NULL UNIQUE,
+                png BLOB NOT NULL,
+                w INTEGER NOT NULL,
+                h INTEGER NOT NULL,
+                pinned INTEGER NOT NULL DEFAULT 0,
+                last_used_at INTEGER NOT NULL
              );",
         )?;
+        let mut imgs = Vec::new();
+        {
+            let mut st = conn.prepare("SELECT id, w, h, length(png), pinned, last_used_at FROM images")?;
+            let rows = st.query_map([], |r| {
+                Ok(ImgItem {
+                    id: r.get(0)?,
+                    w: r.get(1)?,
+                    h: r.get(2)?,
+                    bytes: r.get(3)?,
+                    pinned: r.get::<_, i64>(4)? != 0,
+                    last_used: r.get(5)?,
+                })
+            })?;
+            for r in rows {
+                imgs.push(r?);
+            }
+        }
         let mut items = Vec::new();
         {
             let mut st = conn.prepare(
@@ -135,14 +182,120 @@ impl Store {
                 });
             }
         }
-        let mut s = Store { conn, items, max_items };
+        let mut s = Store { conn, items, imgs, max_items, max_images };
         s.sort();
+        s.prune_images();
         Ok(s)
     }
 
     fn sort(&mut self) {
         self.items
             .sort_by(|a, b| b.pinned.cmp(&a.pinned).then(b.last_used.cmp(&a.last_used)));
+        self.imgs
+            .sort_by(|a, b| b.pinned.cmp(&a.pinned).then(b.last_used.cmp(&a.last_used)));
+    }
+
+    // ---------- 画像 ----------
+
+    pub fn insert_image(&mut self, hash: u64, png: &[u8], w: usize, h: usize) {
+        let hash = hash as i64;
+        let now = now_ms();
+        let existing: Option<i64> = self
+            .conn
+            .query_row("SELECT id FROM images WHERE hash=?1", params![hash], |r| r.get(0))
+            .ok();
+        if let Some(id) = existing {
+            self.touch_image(id);
+            return;
+        }
+        if self
+            .conn
+            .execute(
+                "INSERT INTO images(hash,png,w,h,pinned,last_used_at) VALUES(?1,?2,?3,?4,0,?5)",
+                params![hash, png, w as i64, h as i64, now],
+            )
+            .is_err()
+        {
+            return;
+        }
+        self.imgs.push(ImgItem {
+            id: self.conn.last_insert_rowid(),
+            w: w as i64,
+            h: h as i64,
+            bytes: png.len() as i64,
+            pinned: false,
+            last_used: now,
+        });
+        self.sort();
+        self.prune_images();
+    }
+
+    pub fn set_max_images(&mut self, n: usize) {
+        self.max_images = n;
+        self.prune_images();
+    }
+
+    fn prune_images(&mut self) {
+        let unpinned = self.imgs.iter().filter(|i| !i.pinned).count();
+        if unpinned <= self.max_images {
+            return;
+        }
+        let victims: Vec<i64> = self
+            .imgs
+            .iter()
+            .rev()
+            .filter(|i| !i.pinned)
+            .take(unpinned - self.max_images)
+            .map(|i| i.id)
+            .collect();
+        for id in victims {
+            self.delete_image(id);
+        }
+    }
+
+    pub fn touch_image(&mut self, id: i64) {
+        let now = now_ms();
+        let _ = self.conn.execute("UPDATE images SET last_used_at=?1 WHERE id=?2", params![now, id]);
+        if let Some(it) = self.imgs.iter_mut().find(|i| i.id == id) {
+            it.last_used = now;
+        }
+        self.sort();
+    }
+
+    pub fn toggle_pin_image(&mut self, id: i64) {
+        if let Some(it) = self.imgs.iter_mut().find(|i| i.id == id) {
+            it.pinned = !it.pinned;
+            let _ = self
+                .conn
+                .execute("UPDATE images SET pinned=?1 WHERE id=?2", params![it.pinned as i64, id]);
+        }
+        self.sort();
+    }
+
+    pub fn delete_image(&mut self, id: i64) {
+        let _ = self.conn.execute("DELETE FROM images WHERE id=?1", params![id]);
+        self.imgs.retain(|i| i.id != id);
+    }
+
+    pub fn get_image(&self, id: i64) -> Option<Vec<u8>> {
+        self.conn
+            .query_row("SELECT png FROM images WHERE id=?1", params![id], |r| r.get(0))
+            .ok()
+    }
+
+    /// 画像タブの一覧（検索語は使わない）。preview は「幅×高さ · サイズ」
+    pub fn images(&self) -> Vec<Row> {
+        self.imgs
+            .iter()
+            .take(LIMIT)
+            .map(|i| Row {
+                id: i.id,
+                label: String::new(),
+                preview: format!("{} × {}  ·  {} KB", i.w, i.h, (i.bytes + 1023) / 1024),
+                pinned: i.pinned,
+                ts: i.last_used,
+            })
+            .collect()
     }
 
     pub fn insert(&mut self, text: &str) {
@@ -190,9 +343,12 @@ impl Store {
 
     /// ピン留め以外を全削除し、削除件数を返す
     pub fn clear_unpinned(&mut self) -> usize {
-        let n = self.items.iter().filter(|i| !i.pinned).count();
+        let n = self.items.iter().filter(|i| !i.pinned).count()
+            + self.imgs.iter().filter(|i| !i.pinned).count();
         let _ = self.conn.execute("DELETE FROM items WHERE pinned=0", []);
+        let _ = self.conn.execute("DELETE FROM images WHERE pinned=0", []);
         self.items.retain(|i| i.pinned);
+        self.imgs.retain(|i| i.pinned);
         n
     }
 

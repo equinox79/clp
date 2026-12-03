@@ -14,7 +14,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
-use store::{fnv, Row, Store};
+use store::{fnv, fnv_bytes, Row, Store};
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, WindowEvent};
@@ -27,6 +27,8 @@ struct AppState {
     position: Mutex<String>,
     max_items: AtomicUsize,
     max_kb: AtomicUsize,
+    /// 画像履歴の最大件数（0 で画像を記録しない）
+    max_images: AtomicUsize,
     check_updates: AtomicBool,
     close_on_blur: AtomicBool,
     font_size: AtomicUsize,
@@ -104,6 +106,8 @@ struct Config {
     theme: String,
     position: String,
     max_kb: usize,
+    /// 画像履歴の最大件数（0 で画像を記録しない）
+    max_images: usize,
     check_updates: bool,
     close_on_blur: bool,
     font_size: usize,
@@ -128,6 +132,7 @@ impl Default for Config {
             theme: "auto".into(),
             position: "center".into(),
             max_kb: 1024,
+            max_images: 100,
             check_updates: true,
             close_on_blur: true,
             font_size: 14,
@@ -144,8 +149,63 @@ impl Default for Config {
 #[derive(Serialize, Clone)]
 struct Shown {
     history: Vec<Row>,
+    images: Vec<Row>,
     snippets: Vec<Row>,
     paused: bool,
+}
+
+/// 画像1枚あたりの上限（ピクセル数 / PNG のバイト数）。巨大な画像でメモリや DB を圧迫しないため
+const MAX_IMG_PIXELS: usize = 30_000_000;
+const MAX_IMG_BYTES: usize = 24 * 1024 * 1024;
+
+fn get_clipboard_image() -> Option<(usize, usize, Vec<u8>)> {
+    for _ in 0..4 {
+        if let Ok(mut cb) = arboard::Clipboard::new() {
+            match cb.get_image() {
+                Ok(i) => return Some((i.width, i.height, i.bytes.into_owned())),
+                Err(arboard::Error::ContentNotAvailable) => return None,
+                Err(_) => {}
+            }
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    None
+}
+
+fn encode_png(w: usize, h: usize, rgba: &[u8]) -> Option<Vec<u8>> {
+    let mut out = Vec::new();
+    let mut enc = png::Encoder::new(&mut out, w as u32, h as u32);
+    enc.set_color(png::ColorType::Rgba);
+    enc.set_depth(png::BitDepth::Eight);
+    enc.set_compression(png::Compression::Fast);
+    enc.write_header().ok()?.write_image_data(rgba).ok()?;
+    Some(out)
+}
+
+fn decode_png(data: &[u8]) -> Option<(usize, usize, Vec<u8>)> {
+    let mut dec = png::Decoder::new(std::io::Cursor::new(data));
+    dec.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
+    let mut r = dec.read_info().ok()?;
+    let mut buf = vec![0; r.output_buffer_size()];
+    let info = r.next_frame(&mut buf).ok()?;
+    if info.color_type != png::ColorType::Rgba || info.bit_depth != png::BitDepth::Eight {
+        return None;
+    }
+    buf.truncate(info.buffer_size());
+    Some((info.width as usize, info.height as usize, buf))
+}
+
+fn set_clipboard_image(w: usize, h: usize, rgba: Vec<u8>) -> bool {
+    for _ in 0..6 {
+        if let Ok(mut cb) = arboard::Clipboard::new() {
+            let img = arboard::ImageData { width: w, height: h, bytes: std::borrow::Cow::Borrowed(&rgba) };
+            if cb.set_image(img).is_ok() {
+                return true;
+            }
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    false
 }
 
 fn get_clipboard() -> Option<String> {
@@ -254,8 +314,10 @@ fn show_main(app: &AppHandle) {
     let payload = {
         let mut sn = st.snips.lock().unwrap();
         sn.reload_if_changed();
+        let store = st.store.lock().unwrap();
         Shown {
-            history: st.store.lock().unwrap().search(""),
+            history: store.search(""),
+            images: store.images(),
             snippets: sn.search(""),
             paused: st.paused.load(Ordering::SeqCst),
         }
@@ -273,11 +335,19 @@ fn show_main(app: &AppHandle) {
 #[tauri::command]
 fn search(app: AppHandle, query: String, mode: String) -> Vec<Row> {
     let st = app.state::<AppState>();
-    if mode == "snippets" {
-        st.snips.lock().unwrap().search(&query)
-    } else {
-        st.store.lock().unwrap().search(&query)
+    match mode.as_str() {
+        "snippets" => st.snips.lock().unwrap().search(&query),
+        "images" => st.store.lock().unwrap().images(),
+        _ => st.store.lock().unwrap().search(&query),
     }
+}
+
+/// 画像のプレビュー用 data URL
+#[tauri::command]
+fn image_url(app: AppHandle, id: i64) -> Option<String> {
+    use base64::Engine;
+    let png = app.state::<AppState>().store.lock().unwrap().get_image(id)?;
+    Some(format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(png)))
 }
 
 #[tauri::command]
@@ -305,6 +375,26 @@ fn transform(text: &str, kind: Option<&str>) -> String {
 #[tauri::command]
 fn choose(app: AppHandle, id: i64, mode: String, xform: Option<String>) -> Result<(), String> {
     let st = app.state::<AppState>();
+    if mode == "images" {
+        let png = {
+            let mut s = st.store.lock().unwrap();
+            s.touch_image(id);
+            s.get_image(id)
+        };
+        let (w, h, rgba) = png.as_deref().and_then(decode_png).ok_or("not found")?;
+        st.self_hash.store(fnv_bytes(&rgba), Ordering::SeqCst);
+        if !set_clipboard_image(w, h, rgba) {
+            return Err("clipboard busy".into());
+        }
+        hide_main(&app);
+        let prev = *st.prev.lock().unwrap();
+        std::thread::spawn(move || {
+            platform::restore_foreground(prev, Duration::from_millis(400));
+            std::thread::sleep(Duration::from_millis(15));
+            platform::send_paste();
+        });
+        return Ok(());
+    }
     let text = if mode == "snippets" {
         let clip = get_clipboard().unwrap_or_default();
         st.snips.lock().unwrap().get(id).map(|s| expand(&s.body, &clip))
@@ -334,13 +424,35 @@ fn choose(app: AppHandle, id: i64, mode: String, xform: Option<String>) -> Resul
 }
 
 #[tauri::command]
-fn toggle_pin(app: AppHandle, id: i64) {
-    app.state::<AppState>().store.lock().unwrap().toggle_pin(id);
+fn toggle_pin(app: AppHandle, id: i64, mode: Option<String>) {
+    let st = app.state::<AppState>();
+    let mut s = st.store.lock().unwrap();
+    if mode.as_deref() == Some("images") {
+        s.toggle_pin_image(id);
+    } else {
+        s.toggle_pin(id);
+    }
 }
 
 #[tauri::command]
-fn delete_item(app: AppHandle, id: i64) {
-    app.state::<AppState>().store.lock().unwrap().delete(id);
+fn delete_item(app: AppHandle, id: i64, mode: Option<String>) {
+    let st = app.state::<AppState>();
+    let mut s = st.store.lock().unwrap();
+    if mode.as_deref() == Some("images") {
+        s.delete_image(id);
+    } else {
+        s.delete(id);
+    }
+}
+
+/// 画像履歴の最大件数（0 で画像を記録しない）
+#[tauri::command]
+fn set_max_images(app: AppHandle, n: usize) {
+    let st = app.state::<AppState>();
+    let n = n.min(1000);
+    st.max_images.store(n, Ordering::SeqCst);
+    st.store.lock().unwrap().set_max_images(n);
+    save_config(&st);
 }
 
 #[tauri::command]
@@ -357,6 +469,7 @@ struct Settings {
     autostart: bool,
     max_items: usize,
     max_kb: usize,
+    max_images: usize,
     count: usize,
     data_dir: String,
     version: String,
@@ -387,6 +500,7 @@ fn save_config(st: &AppState) {
             theme: st.theme.lock().unwrap().clone(),
             position: st.position.lock().unwrap().clone(),
             max_kb: st.max_kb.load(Ordering::SeqCst),
+            max_images: st.max_images.load(Ordering::SeqCst),
             check_updates: st.check_updates.load(Ordering::SeqCst),
             close_on_blur: st.close_on_blur.load(Ordering::SeqCst),
             font_size: st.font_size.load(Ordering::SeqCst),
@@ -659,6 +773,7 @@ fn get_settings(app: AppHandle) -> Settings {
         autostart: platform::autostart_enabled(),
         max_items: app.state::<AppState>().max_items.load(Ordering::SeqCst),
         max_kb: app.state::<AppState>().max_kb.load(Ordering::SeqCst),
+        max_images: app.state::<AppState>().max_images.load(Ordering::SeqCst),
         count: app.state::<AppState>().store.lock().unwrap().count(),
         data_dir: app.state::<AppState>().dir.display().to_string(),
         version: app.package_info().version.to_string(),
@@ -878,7 +993,10 @@ fn on_clipboard_changed(app: &AppHandle) {
             r.truncate(8);
         }
     }
-    let Some(text) = get_clipboard() else { return };
+    let Some(text) = get_clipboard() else {
+        capture_image(&st);
+        return;
+    };
     if text.trim().is_empty() || text.len() > st.max_kb.load(Ordering::SeqCst) * 1024 {
         return;
     }
@@ -887,6 +1005,26 @@ fn on_clipboard_changed(app: &AppHandle) {
         return; // 自分が書き戻したもの
     }
     st.store.lock().unwrap().insert(&text);
+}
+
+/// クリップボードの画像を PNG にして履歴に保存する（同じ画像は日時だけ更新）
+fn capture_image(st: &AppState) {
+    if st.max_images.load(Ordering::SeqCst) == 0 {
+        return;
+    }
+    let Some((w, h, rgba)) = get_clipboard_image() else { return };
+    if w == 0 || h == 0 || w * h > MAX_IMG_PIXELS || rgba.len() != w * h * 4 {
+        return;
+    }
+    let hash = fnv_bytes(&rgba);
+    if st.self_hash.compare_exchange(hash, 0, Ordering::SeqCst, Ordering::SeqCst).is_ok() {
+        return; // 自分が書き戻したもの
+    }
+    let Some(png) = encode_png(w, h, &rgba) else { return };
+    if png.len() > MAX_IMG_BYTES {
+        return;
+    }
+    st.store.lock().unwrap().insert_image(hash, &png, w, h);
 }
 
 fn start_monitor(app: AppHandle) {
@@ -939,7 +1077,7 @@ pub fn run() {
                 .and_then(|t| toml::from_str(&t).ok())
                 .unwrap_or_default();
 
-            let store = Store::open(&dir.join("history.db"), cfg.max_items)?;
+            let store = Store::open(&dir.join("history.db"), cfg.max_items, cfg.max_images)?;
             app.manage(AppState {
                 dir: dir.clone(),
                 hotkey: Mutex::new(cfg.hotkey.clone()),
@@ -947,6 +1085,7 @@ pub fn run() {
                 position: Mutex::new(cfg.position.clone()),
                 max_items: AtomicUsize::new(cfg.max_items),
                 max_kb: AtomicUsize::new(cfg.max_kb),
+                max_images: AtomicUsize::new(cfg.max_images),
                 check_updates: AtomicBool::new(cfg.check_updates),
                 close_on_blur: AtomicBool::new(cfg.close_on_blur),
                 font_size: AtomicUsize::new(cfg.font_size),
@@ -1046,6 +1185,8 @@ pub fn run() {
             set_excludes,
             recent_apps,
             full_text,
+            image_url,
+            set_max_images,
             choose,
             toggle_pin,
             delete_item,
@@ -1073,4 +1214,40 @@ pub fn run() {
         ])
         .run(tauri::generate_context!())
         .expect("error while running clp");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn png_roundtrip_and_image_store() {
+        let (w, h) = (5usize, 3usize);
+        let rgba: Vec<u8> = (0..w * h * 4).map(|i| (i * 7 % 256) as u8).collect();
+        let png = encode_png(w, h, &rgba).unwrap();
+        let (w2, h2, back) = decode_png(&png).unwrap();
+        assert_eq!((w, h, rgba.clone()), (w2, h2, back));
+
+        let path = std::env::temp_dir().join(format!("clp_test_{}.db", std::process::id()));
+        let mut s = Store::open(&path, 10, 2).unwrap();
+        let hash = fnv_bytes(&rgba);
+        s.insert_image(hash, &png, w, h);
+        s.insert_image(hash, &png, w, h); // 同じ画像は重複しない
+        assert_eq!(s.images().len(), 1);
+        for k in 1..=3u8 {
+            let mut p = rgba.clone();
+            p[0] = k;
+            s.insert_image(fnv_bytes(&p), &png, w, h);
+        }
+        assert_eq!(s.images().len(), 2); // 上限2件
+        let id = s.images()[0].id;
+        assert!(s.get_image(id).is_some());
+        s.toggle_pin_image(id);
+        assert_eq!(s.clear_unpinned(), 1);
+        drop(s);
+        let s = Store::open(&path, 10, 2).unwrap();
+        assert_eq!(s.images().len(), 1);
+        drop(s);
+        let _ = std::fs::remove_file(&path);
+    }
 }

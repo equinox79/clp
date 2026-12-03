@@ -178,6 +178,7 @@ table { border-collapse:collapse; width:100%; } td { padding:5px 0; border-botto
     <p data-i18n="hist.lim_p"></p>
     <div class="row"><span class="grow" data-i18n="hist.max_items"></span><input type="number" id="maxitems" min="50" max="100000" step="100"> <span data-i18n="hist.unit_items"></span></div>
     <div class="row"><span class="grow" data-i18n="hist.max_kb"></span><input type="number" id="maxkb" min="1" max="20000" step="64"> KB</div>
+    <div class="row"><span class="grow" data-i18n="hist.max_images"></span><input type="number" id="maximg" min="0" max="1000" step="10"> <span data-i18n="hist.unit_items"></span></div>
     <div class="msg" id="limmsg"></div>
   </div>
   <div class="card">
@@ -345,8 +346,12 @@ function saveLimits() {
   const mi = Math.max(50, Math.min(100000, Number($('maxitems').value) || 3000));
   const mk = Math.max(1, Math.min(20000, Number($('maxkb').value) || 1024));
   $('maxitems').value = mi; $('maxkb').value = mk;
+  const ni = Math.max(0, Math.min(1000, Math.floor(Number($('maximg').value)) || 0));
+  $('maximg').value = ni;
+  invoke('set_max_images', { n: ni });
   invoke('set_limits', { maxItems: mi, maxKb: mk }).then(() => { say($('limmsg'), t('common.saved')); refreshCount(); });
 }
+$('maximg').addEventListener('change', saveLimits);
 $('maxitems').addEventListener('change', saveLimits);
 $('maxkb').addEventListener('change', saveLimits);
 let clrTimer;
@@ -527,7 +532,7 @@ I18N_READY.then(() => invoke('get_settings')).then((s) => {
   invoke('get_keys').then((k) => { K = { ...DEFAULT_KEYS, ...k }; drawKeys(); });
   curTheme = s.theme; applyTheme(curTheme); drawThemes();
   const r = document.querySelector(`input[name=pos][value=${s.position}]`); if (r) { r.checked = true; r.closest('label').classList.add('on'); }
-  $('maxitems').value = s.max_items; $('maxkb').value = s.max_kb; setCount(s.count); $('dir').textContent = s.data_dir;
+  $('maxitems').value = s.max_items; $('maxkb').value = s.max_kb; $('maximg').value = s.max_images; setCount(s.count); $('dir').textContent = s.data_dir;
   $('verp').textContent = t('about.ver_p', { v: 'v' + s.version }); $('autochk').checked = s.check_updates;
   if (s.update_available) showUpdate({ version: s.update_available, notes: '' });
 });

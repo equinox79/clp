@@ -1,6 +1,6 @@
 [package]
 name = "clp"
-version = "0.1.7"
+version = "0.1.8"
 edition = "2021"
 
 [lib]
@@ -23,6 +23,8 @@ tauri-plugin-updater = "2.14.1"
 toml = "1.2.1"
 unicode-normalization = "0.1.26"
 sys-locale = "0.3"
+png = "0.17"
+base64 = "0.22"
 
 [profile.release]
 opt-level = 3

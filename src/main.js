@@ -6,9 +6,12 @@ const $list = document.getElementById('list');
 const $prev = document.getElementById('preview');
 const $th = document.getElementById('t-history');
 const $ts = document.getElementById('t-snippets');
+const $ti = document.getElementById('t-images');
+const $app = document.getElementById('app');
+const MODES = ['history', 'images', 'snippets'];
 
 let mode = 'history';
-let cache = { history: [], snippets: [] };
+let cache = { history: [], images: [], snippets: [] };
 let rows = [];
 let sel = 0;
 let seq = 0;
@@ -34,7 +37,7 @@ function render() {
   const terms = $q.value.trim().split(/\s+/).filter(Boolean);
   const re = terms.length ? new RegExp(terms.map(escRe).join('|'), 'gi') : null;
   if (!rows.length) {
-    $list.innerHTML = `<div class="empty">${mode === 'snippets' ? t('empty.snippets', { key: first('edit_snippets') }) : t('empty.history')}</div>`;
+    $list.innerHTML = `<div class="empty">${mode === 'snippets' ? t('empty.snippets', { key: first('edit_snippets') }) : mode === 'images' ? t('empty.images') : t('empty.history')}</div>`;
     $prev.textContent = '';
     return;
   }
@@ -89,6 +92,11 @@ async function updatePreview() {
   const r = rows[sel];
   if (!r) return;
   const my = ++seq;
+  if (mode === 'images') {
+    const url = await invoke('image_url', { id: r.id });
+    if (my === seq) $prev.innerHTML = url ? `<img src="${url}" alt="">` : '';
+    return;
+  }
   const t = await invoke('full_text', { id: r.id, mode });
   if (my === seq) $prev.innerHTML = visible(t);
 }
@@ -96,7 +104,7 @@ async function updatePreview() {
 async function refresh() {
   const query = $q.value.trim();
   sel = 0;
-  if (!query) { rows = cache[mode]; render(); return; }
+  if (!query || mode === 'images') { rows = cache[mode]; render(); return; }
   const my = ++seq;
   const res = await invoke('search', { query, mode });
   if (my !== seq) return;
@@ -107,7 +115,9 @@ async function refresh() {
 function setMode(m) {
   mode = m;
   $th.classList.toggle('on', m === 'history');
+  $ti.classList.toggle('on', m === 'images');
   $ts.classList.toggle('on', m === 'snippets');
+  $app.classList.toggle('img', m === 'images');
   refresh();
 }
 
@@ -144,12 +154,13 @@ const ACT = {
   paste_oneline: () => choose(sel, 'oneline'),
   paste_upper: () => choose(sel, 'upper'),
   paste_lower: () => choose(sel, 'lower'),
-  switch_tab: () => setMode(mode === 'history' ? 'snippets' : 'history'),
+  switch_tab: () => setMode(MODES[(MODES.indexOf(mode) + 1) % MODES.length]),
   close: () => { if ($q.value) { $q.value = ''; refresh(); } else invoke('hide_window'); },
   pin: () => {
-    if (mode !== 'history' || !rows[sel]) return false;
-    invoke('toggle_pin', { id: rows[sel].id }).then(async () => {
-      cache.history = await invoke('search', { query: '', mode: 'history' });
+    if (mode === 'snippets' || !rows[sel]) return false;
+    const m = mode;
+    invoke('toggle_pin', { id: rows[sel].id, mode: m }).then(async () => {
+      cache[m] = await invoke('search', { query: '', mode: m });
       const keep = rows[sel] && rows[sel].id;
       await refresh();
       const ni = rows.findIndex((r) => r.id === keep);
@@ -157,10 +168,10 @@ const ACT = {
     });
   },
   delete: () => {
-    if (mode !== 'history' || !rows[sel]) return false;
-    const at = sel;
-    invoke('delete_item', { id: rows[sel].id }).then(async () => {
-      cache.history = await invoke('search', { query: '', mode: 'history' });
+    if (mode === 'snippets' || !rows[sel]) return false;
+    const at = sel, m = mode;
+    invoke('delete_item', { id: rows[sel].id, mode: m }).then(async () => {
+      cache[m] = await invoke('search', { query: '', mode: m });
       await refresh();
       select(at);
     });
