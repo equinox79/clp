@@ -81,8 +81,9 @@ body{background:radial-gradient(900px 420px at 50% -80px,#d9e6ff 0,transparent 7
 .pv{margin:0;height:92px;overflow:hidden;padding:8px 14px;border-top:1px solid #e6eaf1;font:12px/1.4 Consolas,"Cascadia Mono",monospace;color:#5b6577;white-space:pre-wrap;word-break:break-all}
 .c{color:#2f6df6;opacity:.8}
 .kh{padding:4px 14px;font-size:11px;color:#6b7587;border-top:1px solid #e6eaf1}
-.win.img .list{height:112px}
-.win.img .pv{height:156px;display:flex;align-items:center;justify-content:center;padding:6px;background:#f4f6fa}
+.win.img .body{display:grid;grid-template-columns:230px 1fr}
+.win.img .list{height:268px}
+.win.img .pv{height:268px;border-top:0;border-left:1px solid #e6eaf1;display:flex;align-items:center;justify-content:center;padding:8px;background:#f4f6fa}
 .win.img .pv svg,.win.img .pv img{max-width:100%;max-height:100%;border-radius:4px;box-shadow:0 2px 8px #1a2a4a22}
 .out img{height:38px;vertical-align:middle;border-radius:3px;border:1px solid var(--line)}
 .out{margin-top:10px;font-size:13px;color:var(--sub);min-height:1.8em}
@@ -112,8 +113,8 @@ body{background:radial-gradient(900px 420px at 50% -80px,#d9e6ff 0,transparent 7
       <input id="q" data-i18n-ph="q_ph" autocomplete="off" spellcheck="false">
       <div class="tabs"><span id="th" class="on" data-i18n="tab_h"></span><span id="ti" data-i18n="tab_i"></span><span id="ts" data-i18n="tab_s"></span></div>
     </div>
-    <div class="list" id="list"></div>
-    <pre class="pv" id="pv"></pre>
+    <div class="body"><div class="list" id="list"></div>
+    <pre class="pv" id="pv"></pre></div>
     <div class="kh" data-i18n="kh"></div>
   </div>
   <div class="out" id="out"></div>
