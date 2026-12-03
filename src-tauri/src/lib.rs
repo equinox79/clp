@@ -5,6 +5,7 @@ mod platform;
 #[path = "platform_mac.rs"]
 mod platform;
 mod i18n;
+mod safety;
 mod snippets;
 mod store;
 
@@ -29,6 +30,9 @@ struct AppState {
     max_kb: AtomicUsize,
     /// 画像履歴の最大件数（0 で画像を記録しない）
     max_images: AtomicUsize,
+    /// 安全フィルター（既定オフ）
+    safety: AtomicBool,
+    safe: safety::Safety,
     check_updates: AtomicBool,
     close_on_blur: AtomicBool,
     font_size: AtomicUsize,
@@ -108,6 +112,8 @@ struct Config {
     max_kb: usize,
     /// 画像履歴の最大件数（0 で画像を記録しない）
     max_images: usize,
+    /// 安全フィルター（不適切な文字・画像を記録しない）
+    safety: bool,
     check_updates: bool,
     close_on_blur: bool,
     font_size: usize,
@@ -133,6 +139,7 @@ impl Default for Config {
             position: "center".into(),
             max_kb: 1024,
             max_images: 100,
+            safety: false,
             check_updates: true,
             close_on_blur: true,
             font_size: 14,
@@ -180,6 +187,15 @@ fn encode_png(w: usize, h: usize, rgba: &[u8]) -> Option<Vec<u8>> {
     enc.set_compression(png::Compression::Fast);
     enc.write_header().ok()?.write_image_data(rgba).ok()?;
     Some(out)
+}
+
+/// 一覧用の小さなサムネイル（PNG。長辺が 72×44 に収まる大きさ）
+fn make_thumb(w: usize, h: usize, rgba: &[u8]) -> Option<Vec<u8>> {
+    let img = image::RgbaImage::from_raw(w as u32, h as u32, rgba.to_vec())?;
+    let k = (72.0 / w as f32).min(44.0 / h as f32).min(1.0);
+    let (tw, th) = (((w as f32 * k).round() as u32).max(1), ((h as f32 * k).round() as u32).max(1));
+    let small = image::imageops::resize(&img, tw, th, image::imageops::FilterType::Triangle);
+    encode_png(tw as usize, th as usize, small.as_raw())
 }
 
 fn decode_png(data: &[u8]) -> Option<(usize, usize, Vec<u8>)> {
@@ -445,6 +461,85 @@ fn delete_item(app: AppHandle, id: i64, mode: Option<String>) {
     }
 }
 
+#[derive(Serialize)]
+struct SafetyStatus {
+    model_ready: bool,
+    model_mb: usize,
+    words_path: String,
+}
+
+#[tauri::command]
+fn safety_status(app: AppHandle) -> SafetyStatus {
+    let st = app.state::<AppState>();
+    SafetyStatus {
+        model_ready: st.safe.model_ready(),
+        model_mb: safety::MODEL_MB,
+        words_path: st.safe.words_path().to_string_lossy().into_owned(),
+    }
+}
+
+#[tauri::command]
+fn set_safety(app: AppHandle, enabled: bool) {
+    let st = app.state::<AppState>();
+    st.safety.store(enabled, Ordering::SeqCst);
+    save_config(&st);
+}
+
+/// 画像判定モデルをダウンロードする（進捗は "safety-progress" で通知）
+#[tauri::command]
+async fn safety_download(app: AppHandle) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let st = app.state::<AppState>();
+        let a = app.clone();
+        st.safe
+            .download(move |done, total| {
+                let _ = a.emit("safety-progress", (done, total));
+            })
+            .map_err(|e| tr(&app, "safety.err_dl", &[("e", &e)]))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// 保存済みの履歴（ピン留め以外）を調べ、不適切なものを削除して件数を返す
+#[tauri::command]
+async fn safety_scan(app: AppHandle) -> Result<usize, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let st = app.state::<AppState>();
+        let (texts, imgs) = {
+            let s = st.store.lock().unwrap();
+            (s.unpinned_texts(), s.unpinned_image_ids())
+        };
+        if !imgs.is_empty() && !st.safe.model_ready() {
+            return Err(tr(&app, "safety.err_nomodel", &[]));
+        }
+        let mut n = 0;
+        for (id, t) in texts {
+            if st.safe.text_flagged(&t) {
+                st.store.lock().unwrap().delete(id);
+                n += 1;
+            }
+        }
+        for id in imgs {
+            let png = st.store.lock().unwrap().get_image(id);
+            let Some((w, h, rgba)) = png.as_deref().and_then(decode_png) else { continue };
+            if !matches!(st.safe.image_verdict(w, h, &rgba), safety::Verdict::Ok) {
+                st.store.lock().unwrap().delete_image(id);
+                n += 1;
+            }
+        }
+        Ok(n)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+fn open_safety_words(app: AppHandle) {
+    let p = app.state::<AppState>().safe.ensure_words_file();
+    platform::open_text(&p);
+}
+
 /// 画像履歴の最大件数（0 で画像を記録しない）
 #[tauri::command]
 fn set_max_images(app: AppHandle, n: usize) {
@@ -470,6 +565,7 @@ struct Settings {
     max_items: usize,
     max_kb: usize,
     max_images: usize,
+    safety: bool,
     count: usize,
     data_dir: String,
     version: String,
@@ -501,6 +597,7 @@ fn save_config(st: &AppState) {
             position: st.position.lock().unwrap().clone(),
             max_kb: st.max_kb.load(Ordering::SeqCst),
             max_images: st.max_images.load(Ordering::SeqCst),
+            safety: st.safety.load(Ordering::SeqCst),
             check_updates: st.check_updates.load(Ordering::SeqCst),
             close_on_blur: st.close_on_blur.load(Ordering::SeqCst),
             font_size: st.font_size.load(Ordering::SeqCst),
@@ -774,6 +871,7 @@ fn get_settings(app: AppHandle) -> Settings {
         max_items: app.state::<AppState>().max_items.load(Ordering::SeqCst),
         max_kb: app.state::<AppState>().max_kb.load(Ordering::SeqCst),
         max_images: app.state::<AppState>().max_images.load(Ordering::SeqCst),
+        safety: app.state::<AppState>().safety.load(Ordering::SeqCst),
         count: app.state::<AppState>().store.lock().unwrap().count(),
         data_dir: app.state::<AppState>().dir.display().to_string(),
         version: app.package_info().version.to_string(),
@@ -954,8 +1052,8 @@ fn open_settings(app: &AppHandle) {
     }
     let _ = tauri::WebviewWindowBuilder::new(app, "settings", tauri::WebviewUrl::App("settings.html".into()))
         .title(tr(app, "set.title", &[]))
-        .inner_size(820.0, 600.0)
-        .min_inner_size(700.0, 520.0)
+        .inner_size(1040.0, 760.0)
+        .min_inner_size(820.0, 600.0)
         .center()
         .build();
 }
@@ -1004,6 +1102,9 @@ fn on_clipboard_changed(app: &AppHandle) {
     if st.self_hash.compare_exchange(h, 0, Ordering::SeqCst, Ordering::SeqCst).is_ok() {
         return; // 自分が書き戻したもの
     }
+    if st.safety.load(Ordering::SeqCst) && st.safe.text_flagged(&text) {
+        return;
+    }
     st.store.lock().unwrap().insert(&text);
 }
 
@@ -1020,11 +1121,15 @@ fn capture_image(st: &AppState) {
     if st.self_hash.compare_exchange(hash, 0, Ordering::SeqCst, Ordering::SeqCst).is_ok() {
         return; // 自分が書き戻したもの
     }
+    if st.safety.load(Ordering::SeqCst) && !matches!(st.safe.image_verdict(w, h, &rgba), safety::Verdict::Ok) {
+        return; // 不適切と判定、またはモデル未取得で判定できない画像は記録しない
+    }
     let Some(png) = encode_png(w, h, &rgba) else { return };
     if png.len() > MAX_IMG_BYTES {
         return;
     }
-    st.store.lock().unwrap().insert_image(hash, &png, w, h);
+    let thumb = make_thumb(w, h, &rgba);
+    st.store.lock().unwrap().insert_image(hash, &png, w, h, thumb.as_deref());
 }
 
 fn start_monitor(app: AppHandle) {
@@ -1086,6 +1191,8 @@ pub fn run() {
                 max_items: AtomicUsize::new(cfg.max_items),
                 max_kb: AtomicUsize::new(cfg.max_kb),
                 max_images: AtomicUsize::new(cfg.max_images),
+                safety: AtomicBool::new(cfg.safety),
+                safe: safety::Safety::new(dir.clone()),
                 check_updates: AtomicBool::new(cfg.check_updates),
                 close_on_blur: AtomicBool::new(cfg.close_on_blur),
                 font_size: AtomicUsize::new(cfg.font_size),
@@ -1159,6 +1266,19 @@ pub fn run() {
                 });
             }
 
+            // 以前の版で保存した画像にサムネイルを付ける（裏で1回だけ）
+            let h = app.handle().clone();
+            std::thread::spawn(move || {
+                let st = h.state::<AppState>();
+                let ids = st.store.lock().unwrap().images_without_thumb();
+                for id in ids {
+                    let png = st.store.lock().unwrap().get_image(id);
+                    if let Some(th) = png.as_deref().and_then(decode_png).and_then(|(w, h, p)| make_thumb(w, h, &p)) {
+                        st.store.lock().unwrap().set_thumb(id, &th);
+                    }
+                }
+            });
+
             start_monitor(app.handle().clone());
             Ok(())
         })
@@ -1187,6 +1307,11 @@ pub fn run() {
             full_text,
             image_url,
             set_max_images,
+            safety_status,
+            set_safety,
+            safety_download,
+            safety_scan,
+            open_safety_words,
             choose,
             toggle_pin,
             delete_item,
@@ -1231,13 +1356,13 @@ mod tests {
         let path = std::env::temp_dir().join(format!("clp_test_{}.db", std::process::id()));
         let mut s = Store::open(&path, 10, 2).unwrap();
         let hash = fnv_bytes(&rgba);
-        s.insert_image(hash, &png, w, h);
-        s.insert_image(hash, &png, w, h); // 同じ画像は重複しない
+        s.insert_image(hash, &png, w, h, None);
+        s.insert_image(hash, &png, w, h, None); // 同じ画像は重複しない
         assert_eq!(s.images().len(), 1);
         for k in 1..=3u8 {
             let mut p = rgba.clone();
             p[0] = k;
-            s.insert_image(fnv_bytes(&p), &png, w, h);
+            s.insert_image(fnv_bytes(&p), &png, w, h, make_thumb(w, h, &p).as_deref());
         }
         assert_eq!(s.images().len(), 2); // 上限2件
         let id = s.images()[0].id;

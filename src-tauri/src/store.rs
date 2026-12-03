@@ -14,6 +14,9 @@ pub struct Row {
     pub preview: String,
     pub pinned: bool,
     pub ts: i64,
+    /// 画像の小さなサムネイル（data URL）。画像タブの一覧用
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub thumb: Option<String>,
 }
 
 /// 検索用正規化: NFKC（全角半角）+ 小文字 + カタカナ→ひらがな
@@ -91,6 +94,7 @@ struct ImgItem {
     bytes: i64,
     pinned: bool,
     last_used: i64,
+    thumb: Option<String>,
 }
 
 pub struct Store {
@@ -99,6 +103,11 @@ pub struct Store {
     imgs: Vec<ImgItem>,
     max_items: usize,
     max_images: usize,
+}
+
+fn data_url(png: &[u8]) -> String {
+    use base64::Engine;
+    format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(png))
 }
 
 pub fn fnv_bytes(b: &[u8]) -> u64 {
@@ -138,12 +147,15 @@ impl Store {
                 w INTEGER NOT NULL,
                 h INTEGER NOT NULL,
                 pinned INTEGER NOT NULL DEFAULT 0,
-                last_used_at INTEGER NOT NULL
+                last_used_at INTEGER NOT NULL,
+                thumb BLOB
              );",
         )?;
+        // 以前の版のDBには thumb 列がない
+        let _ = conn.execute("ALTER TABLE images ADD COLUMN thumb BLOB", []);
         let mut imgs = Vec::new();
         {
-            let mut st = conn.prepare("SELECT id, w, h, length(png), pinned, last_used_at FROM images")?;
+            let mut st = conn.prepare("SELECT id, w, h, length(png), pinned, last_used_at, thumb FROM images")?;
             let rows = st.query_map([], |r| {
                 Ok(ImgItem {
                     id: r.get(0)?,
@@ -152,6 +164,7 @@ impl Store {
                     bytes: r.get(3)?,
                     pinned: r.get::<_, i64>(4)? != 0,
                     last_used: r.get(5)?,
+                    thumb: r.get::<_, Option<Vec<u8>>>(6)?.map(|b| data_url(&b)),
                 })
             })?;
             for r in rows {
@@ -197,7 +210,7 @@ impl Store {
 
     // ---------- 画像 ----------
 
-    pub fn insert_image(&mut self, hash: u64, png: &[u8], w: usize, h: usize) {
+    pub fn insert_image(&mut self, hash: u64, png: &[u8], w: usize, h: usize, thumb: Option<&[u8]>) {
         let hash = hash as i64;
         let now = now_ms();
         let existing: Option<i64> = self
@@ -211,8 +224,8 @@ impl Store {
         if self
             .conn
             .execute(
-                "INSERT INTO images(hash,png,w,h,pinned,last_used_at) VALUES(?1,?2,?3,?4,0,?5)",
-                params![hash, png, w as i64, h as i64, now],
+                "INSERT INTO images(hash,png,w,h,pinned,last_used_at,thumb) VALUES(?1,?2,?3,?4,0,?5,?6)",
+                params![hash, png, w as i64, h as i64, now, thumb],
             )
             .is_err()
         {
@@ -225,9 +238,22 @@ impl Store {
             bytes: png.len() as i64,
             pinned: false,
             last_used: now,
+            thumb: thumb.map(data_url),
         });
         self.sort();
         self.prune_images();
+    }
+
+    /// サムネイルがまだない画像（以前の版で保存したもの）
+    pub fn images_without_thumb(&self) -> Vec<i64> {
+        self.imgs.iter().filter(|i| i.thumb.is_none()).map(|i| i.id).collect()
+    }
+
+    pub fn set_thumb(&mut self, id: i64, thumb: &[u8]) {
+        let _ = self.conn.execute("UPDATE images SET thumb=?1 WHERE id=?2", params![thumb, id]);
+        if let Some(it) = self.imgs.iter_mut().find(|i| i.id == id) {
+            it.thumb = Some(data_url(thumb));
+        }
     }
 
     pub fn set_max_images(&mut self, n: usize) {
@@ -277,6 +303,18 @@ impl Store {
         self.imgs.retain(|i| i.id != id);
     }
 
+    /// 安全フィルターの再チェック用（ピン留め以外）
+    pub fn unpinned_texts(&self) -> Vec<(i64, String)> {
+        let Ok(mut st) = self.conn.prepare("SELECT id, text FROM items WHERE pinned=0") else { return vec![] };
+        st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+            .map(|rows| rows.flatten().collect())
+            .unwrap_or_default()
+    }
+
+    pub fn unpinned_image_ids(&self) -> Vec<i64> {
+        self.imgs.iter().filter(|i| !i.pinned).map(|i| i.id).collect()
+    }
+
     pub fn get_image(&self, id: i64) -> Option<Vec<u8>> {
         self.conn
             .query_row("SELECT png FROM images WHERE id=?1", params![id], |r| r.get(0))
@@ -294,6 +332,7 @@ impl Store {
                 preview: format!("{} × {}  ·  {} KB", i.w, i.h, (i.bytes + 1023) / 1024),
                 pinned: i.pinned,
                 ts: i.last_used,
+                thumb: i.thumb.clone(),
             })
             .collect()
     }
@@ -416,6 +455,7 @@ impl Store {
                 preview: i.preview.clone(),
                 pinned: i.pinned,
                 ts: i.last_used,
+                thumb: None,
             })
             .collect()
     }

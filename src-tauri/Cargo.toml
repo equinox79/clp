@@ -1,6 +1,6 @@
 [package]
 name = "clp"
-version = "0.1.9"
+version = "0.1.10"
 edition = "2021"
 
 [lib]
@@ -25,6 +25,10 @@ unicode-normalization = "0.1.26"
 sys-locale = "0.3"
 png = "0.17"
 base64 = "0.22"
+tract-onnx = { version = "0.23.11", default-features = false }
+image = { version = "0.25.10", default-features = false }
+ureq = "3.5.2"
+sha2 = "0.11.3"
 
 [profile.release]
 opt-level = 3

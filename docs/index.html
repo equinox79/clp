@@ -81,7 +81,10 @@ body{background:radial-gradient(900px 420px at 50% -80px,#d9e6ff 0,transparent 7
 .pv{margin:0;height:92px;overflow:hidden;padding:8px 14px;border-top:1px solid #e6eaf1;font:12px/1.4 Consolas,"Cascadia Mono",monospace;color:#5b6577;white-space:pre-wrap;word-break:break-all}
 .c{color:#2f6df6;opacity:.8}
 .kh{padding:4px 14px;font-size:11px;color:#6b7587;border-top:1px solid #e6eaf1}
-.win.img .body{display:grid;grid-template-columns:230px 1fr}
+.win.img .it{align-items:center}
+.it .th{flex:none;width:64px;height:40px;display:flex;align-items:center;justify-content:center;background:#eef2f8;border-radius:4px;overflow:hidden}
+.it .th img{max-width:100%;max-height:100%;display:block}
+.win.img .body{display:grid;grid-template-columns:320px 1fr}
 .win.img .list{height:268px}
 .win.img .pv{height:268px;border-top:0;border-left:1px solid #e6eaf1;display:flex;align-items:center;justify-content:center;padding:8px;background:#f4f6fa}
 .win.img .pv svg,.win.img .pv img{max-width:100%;max-height:100%;border-radius:4px;box-shadow:0 2px 8px #1a2a4a22}
@@ -134,6 +137,7 @@ body{background:radial-gradient(900px 420px at 50% -80px,#d9e6ff 0,transparent 7
 <div class="grid">
   <div class="cd"><i>⌕</i><b data-i18n="f.search"></b><span data-i18n-html="f.search.p"></span></div>
   <div class="cd"><i>▣</i><b data-i18n="f.img"></b><span data-i18n-html="f.img.p"></span></div>
+  <div class="cd"><i>◌</i><b data-i18n="f.safe"></b><span data-i18n-html="f.safe.p"></span></div>
   <div class="cd"><i>▤</i><b data-i18n="f.snip"></b><span data-i18n-html="f.snip.p"></span></div>
   <div class="cd"><i>✂</i><b data-i18n="f.trim"></b><span data-i18n-html="f.trim.p"></span></div>
   <div class="cd"><i>↵</i><b data-i18n="f.ctl"></b><span data-i18n-html="f.ctl.p"></span></div>
@@ -217,7 +221,7 @@ function render() {
   if (mode === 'i') { // 画像タブ: 検索語は使わない（アプリと同じ）
     rows = IMGS;
     sel = Math.min(sel, rows.length - 1);
-    list.innerHTML = rows.map((r, i) => `<div class="it${i === sel ? ' sel' : ''}" data-i="${i}"><span class="n"></span><span class="t">${r.w} × ${r.h}  ·  ${r.kb} KB</span><span class="d">${r.d}</span></div>`).join('');
+    list.innerHTML = rows.map((r, i) => `<div class="it${i === sel ? ' sel' : ''}" data-i="${i}"><span class="n"></span><span class="th"><img src="${r.url}" alt=""></span><span class="t">${r.w} × ${r.h}  ·  ${r.kb} KB</span><span class="d">${r.d}</span></div>`).join('');
     preview();
     return;
   }

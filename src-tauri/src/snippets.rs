@@ -137,6 +137,7 @@ impl Snippets {
                 preview: make_preview(&s.body),
                 pinned: false,
                 ts: 0,
+                thumb: None,
             })
             .collect()
     }

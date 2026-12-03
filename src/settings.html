@@ -18,7 +18,7 @@ nav button:hover { background:color-mix(in srgb, var(--fg) 7%, transparent); col
 nav button.on { background:var(--sel); color:var(--fg); font-weight:600; }
 /* content */
 main { overflow-y:auto; padding:24px 28px 30px; }
-section { display:none; max-width:560px; } section.on { display:block; }
+section { display:none; max-width:760px; } section.on { display:block; }
 section.wide { max-width:none; height:100%; }
 h1 { font-size:18px; margin:0 0 16px; }
 .card { border:1px solid var(--line); border-radius:12px; padding:14px 16px; margin-bottom:14px; }
@@ -189,6 +189,15 @@ table { border-collapse:collapse; width:100%; } td { padding:5px 0; border-botto
     <div class="msg" id="exmsg"></div>
   </div>
   <div class="card">
+    <h3 data-i18n="safety.h"></h3>
+    <p data-i18n="safety.p"></p>
+    <div class="row"><span class="grow" data-i18n="safety.on"></span><label class="sw"><input type="checkbox" id="safeon"><span></span></label></div>
+    <div class="row"><span class="grow" id="safemodel"></span><button class="btn" id="safedl"></button></div>
+    <div class="row"><button class="btn" id="safewords" data-i18n="safety.words"></button><button class="btn" id="safescan" data-i18n="safety.scan"></button></div>
+    <div class="msg" id="safemsg"></div>
+    <p style="margin:8px 0 0" data-i18n="safety.credit"></p>
+  </div>
+  <div class="card">
     <h3 data-i18n="hist.clear_h"></h3>
     <p id="clrp"></p>
     <button class="btn danger" id="clear" data-i18n="hist.clear_btn"></button> <span class="msg" id="clrmsg"></span>
@@ -352,6 +361,39 @@ function saveLimits() {
   invoke('set_limits', { maxItems: mi, maxKb: mk }).then(() => { say($('limmsg'), t('common.saved')); refreshCount(); });
 }
 $('maximg').addEventListener('change', saveLimits);
+
+/* ---------- 安全フィルター ---------- */
+async function refreshSafety() {
+  const s = await invoke('safety_status');
+  $('safemodel').textContent = s.model_ready ? t('safety.model_ok') : t('safety.model_no', { mb: s.model_mb });
+  $('safedl').textContent = t('safety.dl', { mb: s.model_mb });
+  $('safedl').style.display = s.model_ready ? 'none' : '';
+  return s;
+}
+$('safeon').addEventListener('change', async () => {
+  const on = $('safeon').checked;
+  await invoke('set_safety', { enabled: on });
+  const s = await refreshSafety();
+  say($('safemsg'), on ? (s.model_ready ? t('safety.on_msg') : t('safety.on_nomodel')) : t('safety.off_msg'));
+});
+window.__TAURI__.event.listen('safety-progress', (e) => {
+  const [done, total] = e.payload;
+  say($('safemsg'), t('safety.progress', { p: total ? Math.round(done / total * 100) : 0 }));
+});
+$('safedl').addEventListener('click', async () => {
+  $('safedl').disabled = true;
+  try { await invoke('safety_download'); say($('safemsg'), t('safety.dl_done')); }
+  catch (e) { say($('safemsg'), String(e), true); }
+  $('safedl').disabled = false;
+  refreshSafety();
+});
+$('safewords').addEventListener('click', () => invoke('open_safety_words'));
+$('safescan').addEventListener('click', async () => {
+  $('safescan').disabled = true; say($('safemsg'), t('safety.scanning'));
+  try { const n = await invoke('safety_scan'); say($('safemsg'), t('safety.scan_done', { n })); refreshCount(); }
+  catch (e) { say($('safemsg'), String(e), true); }
+  $('safescan').disabled = false;
+});
 $('maxitems').addEventListener('change', saveLimits);
 $('maxkb').addEventListener('change', saveLimits);
 let clrTimer;
@@ -532,7 +574,7 @@ I18N_READY.then(() => invoke('get_settings')).then((s) => {
   invoke('get_keys').then((k) => { K = { ...DEFAULT_KEYS, ...k }; drawKeys(); });
   curTheme = s.theme; applyTheme(curTheme); drawThemes();
   const r = document.querySelector(`input[name=pos][value=${s.position}]`); if (r) { r.checked = true; r.closest('label').classList.add('on'); }
-  $('maxitems').value = s.max_items; $('maxkb').value = s.max_kb; $('maximg').value = s.max_images; setCount(s.count); $('dir').textContent = s.data_dir;
+  $('maxitems').value = s.max_items; $('maxkb').value = s.max_kb; $('maximg').value = s.max_images; $('safeon').checked = s.safety; refreshSafety(); setCount(s.count); $('dir').textContent = s.data_dir;
   $('verp').textContent = t('about.ver_p', { v: 'v' + s.version }); $('autochk').checked = s.check_updates;
   if (s.update_available) showUpdate({ version: s.update_available, notes: '' });
 });

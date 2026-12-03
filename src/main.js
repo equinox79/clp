@@ -45,6 +45,7 @@ function render() {
     const no = mode === 'snippets' && i < 10 ? (i + 1) % 10 : '';
     return `<div class="row${i === sel ? ' sel' : ''}" data-i="${i}">` +
       `<span class="no">${no}</span><span class="pin">${r.pinned ? '📌' : ''}</span>` +
+      (r.thumb ? `<span class="th"><img src="${r.thumb}" alt=""></span>` : '') +
       (r.label ? `<span class="label">${hl(r.label, re)}</span>` : '') +
       `<span class="txt">${hl(r.preview, re)}</span><span class="ts">${fmtTime(r.ts)}</span></div>`;
   }).join('');
