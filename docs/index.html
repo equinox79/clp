@@ -81,6 +81,10 @@ body{background:radial-gradient(900px 420px at 50% -80px,#d9e6ff 0,transparent 7
 .pv{margin:0;height:92px;overflow:hidden;padding:8px 14px;border-top:1px solid #e6eaf1;font:12px/1.4 Consolas,"Cascadia Mono",monospace;color:#5b6577;white-space:pre-wrap;word-break:break-all}
 .c{color:#2f6df6;opacity:.8}
 .kh{padding:4px 14px;font-size:11px;color:#6b7587;border-top:1px solid #e6eaf1}
+.win.img .list{height:112px}
+.win.img .pv{height:156px;display:flex;align-items:center;justify-content:center;padding:6px;background:#f4f6fa}
+.win.img .pv svg,.win.img .pv img{max-width:100%;max-height:100%;border-radius:4px;box-shadow:0 2px 8px #1a2a4a22}
+.out img{height:38px;vertical-align:middle;border-radius:3px;border:1px solid var(--line)}
 .out{margin-top:10px;font-size:13px;color:var(--sub);min-height:1.8em}
 .out pre{display:inline;margin:0;font:13px Consolas,monospace;color:var(--fg);white-space:pre-wrap}
 </style>
@@ -103,10 +107,10 @@ body{background:radial-gradient(900px 420px at 50% -80px,#d9e6ff 0,transparent 7
   <div class="stage">
     <div class="tip" data-i18n="tip"></div>
     <div class="demo">
-  <div class="win">
+  <div class="win" id="win">
     <div class="hd">
       <input id="q" data-i18n-ph="q_ph" autocomplete="off" spellcheck="false">
-      <div class="tabs"><span id="th" class="on" data-i18n="tab_h"></span><span id="ts" data-i18n="tab_s"></span></div>
+      <div class="tabs"><span id="th" class="on" data-i18n="tab_h"></span><span id="ti" data-i18n="tab_i"></span><span id="ts" data-i18n="tab_s"></span></div>
     </div>
     <div class="list" id="list"></div>
     <pre class="pv" id="pv"></pre>
@@ -128,6 +132,7 @@ body{background:radial-gradient(900px 420px at 50% -80px,#d9e6ff 0,transparent 7
 <h2 id="features" data-i18n="feat"></h2>
 <div class="grid">
   <div class="cd"><i>⌕</i><b data-i18n="f.search"></b><span data-i18n-html="f.search.p"></span></div>
+  <div class="cd"><i>▣</i><b data-i18n="f.img"></b><span data-i18n-html="f.img.p"></span></div>
   <div class="cd"><i>▤</i><b data-i18n="f.snip"></b><span data-i18n-html="f.snip.p"></span></div>
   <div class="cd"><i>✂</i><b data-i18n="f.trim"></b><span data-i18n-html="f.trim.p"></span></div>
   <div class="cd"><i>↵</i><b data-i18n="f.ctl"></b><span data-i18n-html="f.ctl.p"></span></div>
@@ -172,6 +177,14 @@ const $ = (id) => document.getElementById(id);
 const q = $('q'), list = $('list'), pv = $('pv'), out = $('out');
 let mode = 'h', rows = [], sel = 0;
 
+/* 画像タブ用のサンプル（SVG を data URL にしたもの。実物の画像は使わない） */
+const svg = (w, h, body) => 'data:image/svg+xml;utf8,' + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}" width="${w}" height="${h}">${body}</svg>`);
+const IMGS = [
+  { w: 1280, h: 720, kb: 214, d: '18:51', url: svg(320, 180, '<rect width="320" height="180" fill="#f4f7fd"/><rect x="0" y="0" width="320" height="22" fill="#2f6df6"/><circle cx="12" cy="11" r="3" fill="#fff"/><circle cx="23" cy="11" r="3" fill="#fff" opacity=".7"/><rect x="18" y="38" width="64" height="124" rx="5" fill="#fff" stroke="#dfe4ec"/><rect x="92" y="38" width="210" height="124" rx="5" fill="#fff" stroke="#dfe4ec"/><path d="M104 140l36-40 30 22 36-50 40 30 40-34" fill="none" stroke="#2f6df6" stroke-width="3"/><g fill="#c9d6f5"><rect x="26" y="50" width="48" height="6" rx="3"/><rect x="26" y="66" width="38" height="6" rx="3"/><rect x="26" y="82" width="44" height="6" rx="3"/></g>') },
+  { w: 1920, h: 1080, kb: 842, d: '18:40', url: svg(320, 180, '<defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#7a5cf0"/><stop offset="1" stop-color="#2f6df6"/></linearGradient></defs><rect width="320" height="180" fill="url(#g)"/><circle cx="245" cy="55" r="24" fill="#ffe58a"/><path d="M0 180V130l60-40 50 36 70-62 80 70 60-30v76z" fill="#fff" opacity=".85"/>') },
+  { w: 640, h: 480, kb: 37, d: '17:12', url: svg(320, 180, '<rect width="320" height="180" fill="#fff"/><rect x="40" y="26" width="240" height="128" rx="8" fill="#f4f7fd" stroke="#dfe4ec"/><g fill="#2f6df6"><rect x="58" y="46" width="90" height="9" rx="4"/></g><g fill="#c9d6f5"><rect x="58" y="68" width="200" height="7" rx="3"/><rect x="58" y="84" width="170" height="7" rx="3"/><rect x="58" y="100" width="190" height="7" rx="3"/></g><rect x="200" y="124" width="62" height="18" rx="9" fill="#2f6df6"/>') },
+];
+
 const kata2hira = (s) => s.replace(/[ァ-ヶ]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0x60));
 const norm = (s) => kata2hira(s.normalize('NFKC').toLowerCase());
 const esc = (s) => s.replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
@@ -199,6 +212,14 @@ function highlight(text, terms) {
 const flat = (t) => t.replace(/[\r\n\t]+/g, ' ').trim();
 
 function render() {
+  $('win').classList.toggle('img', mode === 'i');
+  if (mode === 'i') { // 画像タブ: 検索語は使わない（アプリと同じ）
+    rows = IMGS;
+    sel = Math.min(sel, rows.length - 1);
+    list.innerHTML = rows.map((r, i) => `<div class="it${i === sel ? ' sel' : ''}" data-i="${i}"><span class="n"></span><span class="t">${r.w} × ${r.h}  ·  ${r.kb} KB</span><span class="d">${r.d}</span></div>`).join('');
+    preview();
+    return;
+  }
   const terms = norm(q.value).split(/\s+/).filter(Boolean);
   const src = mode === 'h' ? H : S;
   rows = src.filter((r) => { const n = norm((r.label || '') + ' ' + r.text); return terms.every((t) => n.includes(t)); });
@@ -225,7 +246,10 @@ function visible(t) {
   }).join('');
 }
 
-function preview() { const r = rows[sel]; pv.innerHTML = r ? visible(r.text) : ''; }
+function preview() {
+  const r = rows[sel];
+  pv.innerHTML = !r ? '' : mode === 'i' ? `<img src="${r.url}" alt="">` : visible(r.text);
+}
 
 function move(d) {
   if (!rows.length) return;
@@ -236,6 +260,7 @@ function move(d) {
 
 function paste(i, kind) {
   const r = rows[i]; if (!r) return;
+  if (mode === 'i') { out.innerHTML = PAGE[L].outimg + ` <img src="${r.url}" alt=""> <pre>${r.w} × ${r.h}</pre>`; return; }
   let t = r.text;
   if (mode === 's') {
     const d = new Date(), p = (x) => String(x).padStart(2, '0');
@@ -249,12 +274,14 @@ function paste(i, kind) {
 
 function setMode(m) {
   mode = m; sel = 0;
-  $('th').classList.toggle('on', m === 'h'); $('ts').classList.toggle('on', m === 's');
+  $('th').classList.toggle('on', m === 'h'); $('ti').classList.toggle('on', m === 'i'); $('ts').classList.toggle('on', m === 's');
   render(); q.focus();
 }
+const MODES = ['h', 'i', 's'];
 
 q.addEventListener('input', () => { sel = 0; render(); });
 $('th').onclick = () => setMode('h');
+$('ti').onclick = () => setMode('i');
 $('ts').onclick = () => setMode('s');
 list.addEventListener('click', (e) => { const el = e.target.closest('.it[data-i]'); if (el) paste(+el.dataset.i); });
 q.addEventListener('keydown', (e) => {
@@ -263,7 +290,7 @@ q.addEventListener('keydown', (e) => {
   if (dm && e.altKey) { e.preventDefault(); paste((+dm[1] + 9) % 10); return; }
   if (e.key === 'ArrowDown' || (e.ctrlKey && e.key === 'j')) { e.preventDefault(); move(1); }
   else if (e.key === 'ArrowUp' || (e.ctrlKey && e.key === 'k')) { e.preventDefault(); move(-1); }
-  else if (e.key === 'Tab') { e.preventDefault(); setMode(mode === 'h' ? 's' : 'h'); }
+  else if (e.key === 'Tab') { e.preventDefault(); setMode(MODES[(MODES.indexOf(mode) + 1) % MODES.length]); }
   else if (e.key === 'Enter') { e.preventDefault(); paste(sel, e.shiftKey ? 'trim' : e.ctrlKey ? 'oneline' : ''); }
   else if (e.key === 'Escape') { q.value = ''; sel = 0; render(); }
 });
