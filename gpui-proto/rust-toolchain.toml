@@ -1,0 +1,4 @@
+[toolchain]
+# GPUI（Zed）の rust-toolchain.toml に合わせる。gpui-test と同じ
+channel = "1.100.0"
+profile = "minimal"
