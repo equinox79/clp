@@ -64,12 +64,12 @@ mark{background:#ffe58a;color:inherit;border-radius:2px}
 <script>
 const lang = new URLSearchParams(location.search).get('lang') || 'en';
 const T = {
-  ja: { h1: 'コピーした文字を、<br><em>あとから検索して</em><br>貼り付ける。', lead: 'テキストと画像のクリップボード履歴。<br>ホットキーで呼び出して、すぐ検索・貼り付け。',
+  ja: { h1: '<em>軽快な</em><br>クリップボード<br>履歴ツール', lead: 'コピーした文字と画像を記録。<br>ホットキーで呼び出して、すぐ検索・貼り付け。',
     tabs: ['履歴', '画像', '定型文'], ph: '検索', q: '請求',
     rows: [['お世話になっております。 請求書を添付いたします。 ご確認ください。', '10:42'], ['2026年10月分 ご請求金額のご案内', '10:31'], ['請求先: 株式会社サンプル　経理部', '09:58'], ['https://example.com/invoice/seikyu?id=2041', '10:20']],
     pv: 'お世話になっております。<c>↵</c>\n<m>請求</m>書を添付いたします。<c>↵</c>\nご確認ください。<c>··</c>',
     kh: 'Enter 貼付　Tab 履歴/画像/定型文　Alt+数字 即貼　Shift+Enter 空白除去　Ctrl+Enter 1行化　Esc クリア' },
-  en: { h1: 'Copy now,<br><em>search and paste</em><br>later.', lead: 'Clipboard history for text and images.<br>Open it with a hotkey, search, and paste.',
+  en: { h1: '<em>Light and fast</em><br>clipboard<br>history tool.', lead: 'Records the text and images you copy.<br>Open it with a hotkey, search, and paste.',
     tabs: ['History', 'Images', 'Snippets'], ph: 'Search', q: 'invoice',
     rows: [["Hi Taylor, I've attached the invoice. Please take a look.", '10:42'], ['Invoice for October 2026', '10:31'], ['https://example.com/invoice/2041?view=clip', '10:20'], ['Bill to: Sample Inc.　Accounting', '09:58']],
     pv: "Hi Taylor,<c>↵</c>\nI've attached the <m>invoice</m>.<c>↵</c>\nPlease take a look.<c>··</c>",

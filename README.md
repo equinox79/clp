@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/assets/hero-ja.png" alt="clp — コピーした文字を、あとから検索して貼り付ける" width="860">
+  <img src="docs/assets/hero-ja.png" alt="clp — 軽快なクリップボード履歴ツール" width="860">
 </p>
 
 <p align="center">
@@ -18,7 +18,7 @@
 
 # clp
 
-テキストと画像に対応した、高速なクリップボード履歴ツールです（Windows / macOS）。
+テキストと画像に対応した、軽快なクリップボード履歴ツールです（Windows / macOS）。
 コピーしたものを自動で記録し、ホットキーで呼び出した窓で検索して、そのまま前のアプリへ貼り付けます。
 
 ## できること
