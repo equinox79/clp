@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8">
+<!-- README のアイキャッチ（hero-ja.png / hero-en.png）の元。再生成: msedge --headless=new --hide-scrollbars --force-device-scale-factor=2 --window-size=1280,640 --screenshot=hero-ja.png "file:///.../hero.html?lang=ja" -->
+<style>
+*{box-sizing:border-box}
+html,body{margin:0;width:1280px;height:640px;overflow:hidden}
+body{font:16px/1.6 "Yu Gothic UI","Segoe UI",system-ui,sans-serif;color:#1d2330;
+ background:radial-gradient(700px 420px at 78% 40%,#d9e6ff 0,transparent 70%),radial-gradient(600px 400px at 10% 110%,#ece6ff 0,transparent 70%),#f7f9fc;position:relative}
+.left{position:absolute;left:72px;top:0;bottom:0;width:470px;display:flex;flex-direction:column;justify-content:center}
+.logo{font-weight:800;font-size:30px;letter-spacing:-.5px;display:flex;align-items:center;gap:12px;margin-bottom:26px}
+.logo img{width:44px;height:44px;border-radius:10px}
+h1{font-size:44px;line-height:1.3;margin:0 0 18px;letter-spacing:-.5px}
+h1 em{font-style:normal;background:linear-gradient(90deg,#2f6df6,#7a5cf0);-webkit-background-clip:text;background-clip:text;color:transparent}
+.lead{color:#5b6577;font-size:18px;margin:0 0 26px}
+.badges{display:flex;gap:8px}
+.badges span{font-size:13px;letter-spacing:.05em;color:#5b6577;border:1px solid #e1e6ee;border-radius:20px;padding:3px 14px;background:#fff}
+.win{position:absolute;background:#fff;border:1px solid #dfe4ec;border-radius:12px;overflow:hidden;font-size:14px;box-shadow:0 24px 60px #1a2a4a30}
+.hd{display:flex;align-items:center;gap:10px;padding:10px 14px;border-bottom:1px solid #e6eaf1}
+.hd .in{flex:1;font-size:16px}
+.hd .in .cur{display:inline-block;width:1.5px;height:18px;background:#2f6df6;vertical-align:-3px;margin-left:1px}
+.tabs{display:flex;gap:2px;font-size:12px}
+.tabs span{padding:2px 9px;border-radius:10px;color:#6b7587}
+.tabs .on{background:#2f6df6;color:#fff}
+.it{display:flex;gap:8px;padding:6px 14px;align-items:baseline}
+.it.sel{background:#e6efff}
+.it .t{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.it .d{font-size:11px;color:#8a93a5}
+mark{background:#ffe58a;color:inherit;border-radius:2px}
+.pv{margin:0;padding:10px 14px;border-top:1px solid #e6eaf1;font:12.5px/1.5 Consolas,monospace;color:#5b6577;white-space:pre-wrap}
+.c{color:#2f6df6;opacity:.8}
+.kh{padding:5px 14px;font-size:11px;color:#6b7587;border-top:1px solid #e6eaf1;white-space:nowrap;overflow:hidden}
+/* back window: image tab */
+.back{left:700px;top:56px;width:520px;transform:rotate(2.5deg);opacity:.96}
+.back .body{display:grid;grid-template-columns:230px 1fr}
+.back .it{align-items:center}
+.th{flex:none;width:58px;height:36px;background:#eef2f8;border-radius:4px;overflow:hidden;display:flex;align-items:center;justify-content:center}
+.th img{max-width:100%;max-height:100%}
+.back .pvi{border-left:1px solid #e6eaf1;background:#f4f6fa;display:flex;align-items:center;justify-content:center;padding:10px}
+.back .pvi img{width:100%;border-radius:4px;box-shadow:0 2px 8px #1a2a4a22}
+.front{left:590px;top:190px;width:600px}
+</style></head><body>
+<div class="left">
+  <div class="logo"><img src="../../app-icon.png" alt="">clp</div>
+  <h1 id="h1"></h1>
+  <p class="lead" id="lead"></p>
+  <div class="badges"><span>Windows</span><span>macOS</span><span>MIT License</span></div>
+</div>
+
+<div class="win back">
+  <div class="hd"><div class="in" style="color:#8a93a5" id="ph"></div><div class="tabs"><span id="b_h"></span><span class="on" id="b_i"></span><span id="b_s"></span></div></div>
+  <div class="body">
+    <div id="imgs"></div>
+    <div class="pvi"><img id="big" alt=""></div>
+  </div>
+</div>
+
+<div class="win front">
+  <div class="hd"><div class="in" id="q"></div><div class="tabs"><span class="on" id="f_h"></span><span id="f_i"></span><span id="f_s"></span></div></div>
+  <div id="rows"></div>
+  <pre class="pv" id="pv"></pre>
+  <div class="kh" id="kh"></div>
+</div>
+
+<script>
+const lang = new URLSearchParams(location.search).get('lang') || 'en';
+const T = {
+  ja: { h1: 'コピーした文字を、<br><em>あとから検索して</em><br>貼り付ける。', lead: 'テキストと画像のクリップボード履歴。<br>ホットキーで呼び出して、すぐ検索・貼り付け。',
+    tabs: ['履歴', '画像', '定型文'], ph: '検索', q: '請求',
+    rows: [['お世話になっております。 請求書を添付いたします。 ご確認ください。', '10:42'], ['2026年10月分 ご請求金額のご案内', '10:31'], ['請求先: 株式会社サンプル　経理部', '09:58'], ['https://example.com/invoice/seikyu?id=2041', '10:20']],
+    pv: 'お世話になっております。<c>↵</c>\n<m>請求</m>書を添付いたします。<c>↵</c>\nご確認ください。<c>··</c>',
+    kh: 'Enter 貼付　Tab 履歴/画像/定型文　Alt+数字 即貼　Shift+Enter 空白除去　Ctrl+Enter 1行化　Esc クリア' },
+  en: { h1: 'Copy now,<br><em>search and paste</em><br>later.', lead: 'Clipboard history for text and images.<br>Open it with a hotkey, search, and paste.',
+    tabs: ['History', 'Images', 'Snippets'], ph: 'Search', q: 'invoice',
+    rows: [["Hi Taylor, I've attached the invoice. Please take a look.", '10:42'], ['Invoice for October 2026', '10:31'], ['https://example.com/invoice/2041?view=clip', '10:20'], ['Bill to: Sample Inc.　Accounting', '09:58']],
+    pv: "Hi Taylor,<c>↵</c>\nI've attached the <m>invoice</m>.<c>↵</c>\nPlease take a look.<c>··</c>",
+    kh: 'Enter Paste　Tab History/Images/Snippets　Alt+digit Quick paste　Shift+Enter Trim　Ctrl+Enter One line　Esc Clear' },
+}[lang];
+const $ = (i) => document.getElementById(i);
+$('h1').innerHTML = T.h1; $('lead').innerHTML = T.lead;
+['h', 'i', 's'].forEach((k, n) => { $('b_' + k).textContent = T.tabs[n]; $('f_' + k).textContent = T.tabs[n]; });
+$('ph').textContent = T.ph;
+$('q').innerHTML = T.q + '<span class="cur"></span>';
+const hl = (s) => s.replace(new RegExp(T.q, 'gi'), (m) => `<mark>${m}</mark>`);
+$('rows').innerHTML = T.rows.map(([t, d], i) => `<div class="it${i ? '' : ' sel'}"><span class="t">${hl(t)}</span><span class="d">${d}</span></div>`).join('');
+$('pv').innerHTML = T.pv.replace(/<c>(.*?)<\/c>/g, '<span class="c">$1</span>').replace(/<m>(.*?)<\/m>/g, '<mark>$1</mark>');
+$('kh').textContent = T.kh;
+const svg = (body) => 'data:image/svg+xml;utf8,' + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 180" width="320" height="180">${body}</svg>`);
+const I = [
+  svg('<defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#7a5cf0"/><stop offset="1" stop-color="#2f6df6"/></linearGradient></defs><rect width="320" height="180" fill="url(#g)"/><circle cx="245" cy="55" r="24" fill="#ffe58a"/><path d="M0 180V130l60-40 50 36 70-62 80 70 60-30v76z" fill="#fff" opacity=".85"/>'),
+  svg('<rect width="320" height="180" fill="#f4f7fd"/><rect width="320" height="22" fill="#2f6df6"/><rect x="18" y="38" width="64" height="124" rx="5" fill="#fff" stroke="#dfe4ec"/><rect x="92" y="38" width="210" height="124" rx="5" fill="#fff" stroke="#dfe4ec"/><path d="M104 140l36-40 30 22 36-50 40 30 40-34" fill="none" stroke="#2f6df6" stroke-width="3"/>'),
+  svg('<rect width="320" height="180" fill="#fff"/><rect x="40" y="26" width="240" height="128" rx="8" fill="#f4f7fd" stroke="#dfe4ec"/><rect x="58" y="46" width="90" height="9" rx="4" fill="#2f6df6"/><g fill="#c9d6f5"><rect x="58" y="68" width="200" height="7" rx="3"/><rect x="58" y="84" width="170" height="7" rx="3"/></g><rect x="200" y="124" width="62" height="18" rx="9" fill="#2f6df6"/>'),
+];
+const meta = [['1920 × 1080', '18:40'], ['1280 × 720', '18:31'], ['640 × 480', '17:12']];
+$('imgs').innerHTML = I.map((u, i) => `<div class="it${i ? '' : ' sel'}"><span class="th"><img src="${u}"></span><span class="t">${meta[i][0]}</span><span class="d">${meta[i][1]}</span></div>`).join('');
+$('big').src = I[0];
+</script>
+</body></html>
+
