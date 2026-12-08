@@ -138,9 +138,23 @@ pub fn foreground_app() -> String {
     }
 }
 
-/// ログイン時の自動起動（HKCU の Run）。本家 clp の登録（値の名前 "clp"）と別の名前にする
+/// ログイン時の自動起動（HKCU の Run）。値の名前は Tauri 版と同じ "clp"（side-by-side では "clp-gpui"）
 const RUN_KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
-const RUN_NAME: &str = "clp-gpui";
+const RUN_NAME: &str = crate::APP;
+
+/// すでに起動していれば false（名前付きミューテックスで判定。ハンドルはプロセス終了まで持ち続ける）
+pub fn single_instance(app: &str) -> bool {
+    use windows::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError};
+    use windows::Win32::System::Threading::CreateMutexW;
+    let name: Vec<u16> = format!("Local\\{app}-single-instance\0").encode_utf16().collect();
+    unsafe {
+        match CreateMutexW(None, false, windows::core::PCWSTR(name.as_ptr())) {
+            // ハンドルは閉じない（プロセスが終わるまでミューテックスを持つ）
+            Ok(_h) => GetLastError() != ERROR_ALREADY_EXISTS,
+            Err(_) => true,
+        }
+    }
+}
 
 fn no_window(c: &mut std::process::Command) -> &mut std::process::Command {
     use std::os::windows::process::CommandExt;

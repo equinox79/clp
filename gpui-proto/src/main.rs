@@ -1,6 +1,6 @@
-//! clp の GPUI 版（移行中）。呼び出す窓を GPUI で描き、履歴・定型文・言語は本家のコードをそのまま使う。
-//! データは %APPDATA%\clp-gpui に置き、初回だけ本家 clp のデータ（履歴・設定・定型文・言語）を複製する。
-//! 本家と同時に動かせるよう、設定のホットキーが使用中なら Ctrl+Alt+B で呼び出す。
+//! clp の GPUI 版。窓を GPUI で描き、履歴・定型文・言語・安全フィルターは Tauri 版のコードをそのまま使う。
+//! データは Tauri 版と同じ %APPDATA%\clp（形式も同じ）。開発用の side-by-side では %APPDATA%\clp-gpui に分け、
+//! 初回だけ本家のデータを複製する。設定のホットキーが使用中なら Ctrl+Alt+B で呼び出す。
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 #[allow(dead_code)]
@@ -23,6 +23,7 @@ mod text_area;
 mod text_input;
 mod theme;
 mod tray;
+mod updater;
 mod win;
 
 use std::path::{Path, PathBuf};
@@ -64,6 +65,8 @@ pub struct Shared {
     pub hotkey: Mutex<String>,
     /// 最近コピーしたアプリ（設定画面の「記録しないアプリ」の候補）
     pub recent: Mutex<Vec<String>>,
+    /// 見つかった新しい版
+    pub update: Mutex<Option<updater::Update>>,
 }
 
 impl Shared {
@@ -103,13 +106,18 @@ impl Shared {
     }
 }
 
+/// アプリの名前（データの場所・自動起動の登録名）。開発用の side-by-side では本家と分ける
+pub const APP: &str = if cfg!(feature = "side-by-side") { "clp-gpui" } else { "clp" };
+
 fn data_dir() -> PathBuf {
     static DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
     DIR.get_or_init(|| {
         let base = std::env::var_os("APPDATA").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."));
-        let dir = base.join("clp-gpui");
+        let dir = base.join(APP);
         let _ = std::fs::create_dir_all(&dir);
-        copy_from_clp(&base.join("clp"), &dir);
+        if cfg!(feature = "side-by-side") {
+            copy_from_clp(&base.join("clp"), &dir);
+        }
         dir
     })
     .clone()
@@ -148,7 +156,7 @@ fn on_clipboard_changed(sh: &Shared) {
         return;
     }
     let src = win::foreground_app();
-    if !src.is_empty() && src != "clp-gpui.exe" {
+    if !src.is_empty() && src != own_exe_name() {
         let mut r = sh.recent.lock().unwrap();
         r.retain(|x| x != &src);
         r.insert(0, src.clone());
@@ -214,6 +222,17 @@ fn start_monitor(sh: Arc<Shared>) {
     });
 }
 
+/// 自分の実行ファイル名（小文字）。「最近コピーしたアプリ」から除くため
+fn own_exe_name() -> &'static str {
+    static N: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    N.get_or_init(|| {
+        std::env::current_exe()
+            .ok()
+            .and_then(|p| p.file_name().map(|f| f.to_string_lossy().to_lowercase()))
+            .unwrap_or_default()
+    })
+}
+
 /// キーバインドを（設定に合わせて）すべて作り直す
 pub fn bind_all_keys(sh: &Shared, cx: &mut App) {
     cx.clear_key_bindings();
@@ -224,6 +243,10 @@ pub fn bind_all_keys(sh: &Shared, cx: &mut App) {
 
 fn main() {
     let startup = Instant::now();
+    // 二重起動しない（更新後の再起動やスタートメニューからの起動が重なっても 1 つだけ）
+    if !win::single_instance(APP) {
+        return;
+    }
     let dir = data_dir();
     let cfg = Config::load(&dir);
     let store = Store::open(&dir.join("history.db"), cfg.max_items, cfg.max_images).expect("history.db を開けません");
@@ -245,6 +268,7 @@ fn main() {
         dict: RwLock::new(dict),
         hotkey: Mutex::new(hotkey.clone()),
         recent: Mutex::new(Vec::new()),
+        update: Mutex::new(None),
     });
     start_monitor(sh.clone());
 
@@ -275,5 +299,16 @@ fn main() {
         )
         .detach_and_log_err(cx);
         tray::start(sh_tray.clone(), show_tx.clone(), cx);
+        // 起動時の更新確認（設定でオフにできる）。少し待ってから裏で行う
+        if sh_tray.cfg().check_updates && !cfg!(feature = "side-by-side") {
+            let sh = sh_tray.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_secs(5));
+                if let Ok(Some(u)) = updater::check() {
+                    tray::notify_update(&u.version);
+                    *sh.update.lock().unwrap() = Some(u);
+                }
+            });
+        }
     });
 }

@@ -6,9 +6,9 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use gpui::{
-    AnyWindowHandle, App, Bounds, ClickEvent, Context, Div, ElementId, Entity, FocusHandle, Focusable, FontWeight,
+    App, Bounds, ClickEvent, Context, Div, ElementId, Entity, FocusHandle, Focusable, FontWeight,
     KeyDownEvent, PathPromptOptions, PromptLevel, SharedString, Stateful, TitlebarOptions, Window,
-    WindowAppearance, WindowBounds, WindowKind, WindowOptions, div, prelude::*, px, rgb, size,
+    WindowAppearance, WindowBounds, WindowHandle, WindowKind, WindowOptions, div, prelude::*, px, rgb, size,
 };
 use serde::{Deserialize, Serialize};
 
@@ -16,16 +16,29 @@ use crate::config::{self, Config, Keys};
 use crate::text_area::TextArea;
 use crate::text_input::{InputEvent, TextInput};
 use crate::theme::{self, Theme};
-use crate::{Shared, SnipDto, clip, i18n, safety, snippets, win};
+use crate::{Shared, SnipDto, clip, i18n, safety, snippets, updater, win};
 
 /// 開いている設定窓
-struct SettingsWin(AnyWindowHandle);
+struct SettingsWin(WindowHandle<Settings>);
 impl gpui::Global for SettingsWin {}
 
-/// 設定窓を開く（開いていれば前に出す）
-pub fn open(sh: Arc<Shared>, cx: &mut App) {
+/// 設定窓を開く（開いていれば前に出す）。page を渡すとそのページを出す（情報ページなら更新も確認する）
+pub fn open(sh: Arc<Shared>, page: Option<Page>, cx: &mut App) {
+    let go = move |this: &mut Settings, cx: &mut Context<Settings>| {
+        if let Some(p) = page {
+            this.set_page(p, cx);
+            if p == Page::About {
+                this.check_update(cx);
+            }
+        }
+    };
     if let Some(h) = cx.try_global::<SettingsWin>().map(|w| w.0)
-        && h.update(cx, |_, window, _| window.activate_window()).is_ok()
+        && h
+            .update(cx, |this, window, cx| {
+                go(this, cx);
+                window.activate_window();
+            })
+            .is_ok()
     {
         return;
     }
@@ -41,18 +54,24 @@ pub fn open(sh: Arc<Shared>, cx: &mut App) {
             window_min_size: Some(size(px(760.), px(520.))),
             ..Default::default()
         },
-        |window, cx| cx.new(|cx| Settings::new(sh, window, cx)),
+        move |window, cx| {
+            cx.new(|cx| {
+                let mut s = Settings::new(sh, window, cx);
+                go(&mut s, cx);
+                s
+            })
+        },
     );
     cx.spawn(async move |cx| {
         if let Ok(h) = task.await {
-            let _ = cx.update(|cx| cx.set_global(SettingsWin(h.into())));
+            let _ = cx.update(|cx| cx.set_global(SettingsWin(h)));
         }
     })
     .detach();
 }
 
 #[derive(Clone, Copy, PartialEq)]
-enum Page {
+pub enum Page {
     General,
     Look,
     Keys,
@@ -518,6 +537,53 @@ impl Settings {
     }
 
     // ---------- 情報 ----------
+
+    fn check_update(&mut self, cx: &mut Context<Self>) {
+        if self.busy {
+            return;
+        }
+        self.say("upd", self.sh.tr("about.checking"), false);
+        self.run_job(
+            "upd",
+            |sh| match updater::check() {
+                Ok(Some(u)) => {
+                    crate::tray::notify_update(&u.version);
+                    let msg = sh.trv("about.has", &[("v", &u.version)]);
+                    *sh.update.lock().unwrap() = Some(u);
+                    Ok(msg)
+                }
+                Ok(None) => {
+                    *sh.update.lock().unwrap() = None;
+                    Ok(sh.tr("about.latest"))
+                }
+                Err(e) => Err(sh.trv("err.update_check", &[("e", &e)])),
+            },
+            cx,
+        );
+        cx.notify();
+    }
+
+    fn install_update(&mut self, cx: &mut Context<Self>) {
+        let Some(u) = self.sh.update.lock().unwrap().clone() else { return };
+        let prog = Arc::new((AtomicU64::new(0), AtomicU64::new(0)));
+        let p2 = prog.clone();
+        self.say("upd", self.sh.tr("about.updating"), false);
+        self.run_job(
+            "upd",
+            move |sh| {
+                // 成功するとインストーラーを起動してこのプロセスは終わる
+                updater::install(&u, |d, t| {
+                    p2.0.store(d, Ordering::Relaxed);
+                    p2.1.store(t, Ordering::Relaxed);
+                })
+                .map(|_| String::new())
+                .map_err(|e| sh.trv("err.update_install", &[("e", &e)]))
+            },
+            cx,
+        );
+        self.dl = Some(prog);
+        cx.notify();
+    }
 
     fn export(&mut self, cx: &mut Context<Self>) {
         let home = std::env::var_os("USERPROFILE").map(PathBuf::from).unwrap_or_else(|| self.sh.dir.clone());
@@ -1321,12 +1387,60 @@ impl Settings {
             .flex_col()
             .gap(px(14.))
             .child(h1(sh.tr("about.title")))
-            .child(
+            .child({
+                let upd = sh.update.lock().unwrap().clone();
+                let c = sh.cfg().clone();
+                let progress = self.dl.as_ref().filter(|_| upd.is_some()).map(|d| {
+                    let (done, total) = (d.0.load(Ordering::Relaxed), d.1.load(Ordering::Relaxed));
+                    if total > 0 { format!("{}%", done * 100 / total) } else { String::new() }
+                });
                 card(t)
                     .child(h3(sh.tr("about.upd_h")))
-                    .child(p(t, format!("clp（GPUI 版・試作） v{}", env!("CARGO_PKG_VERSION"))))
-                    .child(p(t, "更新の確認は、配布の段階で対応します。".to_string())),
-            )
+                    .child(p(t, sh.trv("about.ver_p", &[("v", updater::current())])))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(8.))
+                            .when(!self.busy, |d| {
+                                d.child(
+                                    button("chk", sh.tr("about.chk"), t)
+                                        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.check_update(cx))),
+                                )
+                            })
+                            .when_some(upd.as_ref().filter(|_| !self.busy), |d, u| {
+                                d.child(
+                                    seg_btn("upd", sh.trv("about.upd_to", &[("v", &u.version)]), true, t)
+                                        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.install_update(cx))),
+                                )
+                            })
+                            .children(progress.map(|s| p(t, s))),
+                    )
+                    .children(self.msg_el("upd", t))
+                    .when_some(upd.filter(|u| !u.notes.is_empty()), |d, u| {
+                        d.child(
+                            div()
+                                .id("notes")
+                                .max_h(px(140.))
+                                .overflow_y_scroll()
+                                .text_size(px(12.))
+                                .text_color(rgb(t.sub))
+                                .child(u.notes),
+                        )
+                    })
+                    .child(switch_row(
+                        "autochk",
+                        sh.tr("about.autochk"),
+                        String::new(),
+                        c.check_updates,
+                        t,
+                        cx.listener(|this, _: &ClickEvent, _, cx| {
+                            this.sh.update_cfg(|c| c.check_updates = !c.check_updates);
+                            cx.notify();
+                        }),
+                    ))
+            })
             .child(
                 card(t)
                     .child(h3(sh.tr("about.bk_h")))

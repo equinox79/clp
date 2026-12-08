@@ -1,12 +1,19 @@
 [package]
-name = "clp-gpui"
-version = "0.0.1"
+name = "clp"
+version = "0.2.0"
 edition = "2024"
-description = "clp の呼び出す窓を GPUI で作る試作"
+description = "高速なクリップボード履歴ツール（GPUI 版）"
 
 [[bin]]
-name = "clp-gpui"
+name = "clp"
 path = "src/main.rs"
+
+[features]
+# 本家（Tauri 版）と並べて動かす開発用。データは %APPDATA%\clp-gpui に分け、初回だけ本家のデータを複製する
+side-by-side = []
+
+[build-dependencies]
+winresource = "0.1"
 
 [dependencies]
 # gpui-test と同じリビジョンに固定（crates.io 版は古い）
@@ -32,6 +39,8 @@ base64 = "0.22"
 tract-onnx = { version = "0.23.11", default-features = false }
 ureq = "3.5.2"
 sha2 = "0.11.3"
+# アプリ内の更新（latest.json の署名確認）
+minisign-verify = "0.2"
 
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.62.2", features = ["Win32_Foundation", "Win32_System_DataExchange", "Win32_UI_WindowsAndMessaging", "Win32_UI_Input_KeyboardAndMouse", "Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_UI_HiDpi", "Win32_System_Threading"] }
