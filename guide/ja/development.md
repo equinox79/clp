@@ -10,20 +10,26 @@
 
 ## ビルド
 
-### Windows
+### Windows（GPUI 版）
 
-必要なもの: Rust（MSVC ツールチェーン）、Node.js、Visual Studio Build Tools（C++）、WebView2。
+必要なもの: Rust（MSVC ツールチェーン。版は `gpui-proto/rust-toolchain.toml` で固定）、Visual Studio Build Tools（C++）。
 
 ```powershell
-npm install
-npx tauri build --no-bundle
+cd gpui-proto
+cargo build --release
 ```
 
-出力: `src-tauri\target\release\clp.exe`
+出力: `gpui-proto\target\release\clp.exe`。データは `%APPDATA%\clp` を使います。
 
-開発時は `npx tauri dev`。
+インストール済みの clp と並べて動かすときは `cargo run --release --features side-by-side` を使います。データを `%APPDATA%\clp-gpui` に分け（初回だけ `%APPDATA%\clp` から複製）、ホットキーが使用中なら `Ctrl+Alt+B` で呼び出します。
 
-### macOS
+インストーラーは NSIS で作ります（`makensis` が必要）。
+
+```powershell
+makensis /DVERSION=0.2.0 /DEXE=gpui-proto\target\release\clp.exe /DOUT=clp_0.2.0_x64-setup.exe gpui-proto\installer\clp.nsi
+```
+
+### macOS（Tauri 版）
 
 ```sh
 xcode-select --install          # Xcode コマンドラインツール
@@ -38,10 +44,21 @@ npx tauri build                 # src-tauri/target/release/bundle/ に .app と 
 
 ## 構成
 
-Tauri v2 + Rust + 素の HTML/JS です。履歴は SQLite に保存し、検索は全件をメモリ上で行います。
+Windows 版は Rust + GPUI、macOS 版は Tauri v2 + Rust + 素の HTML/JS です。履歴・定型文・言語・安全フィルターの Rust コード（`src-tauri/src/` の `store.rs` など）は、GPUI 版からも `#[path]` でそのまま使っています。履歴は SQLite に保存し、検索は全件をメモリ上で行います。データの形式は両方で同じです。
 
 ```
-src/                  フロントエンド（素の HTML/JS、ビルド工程なし）
+gpui-proto/src/       Windows 版（GPUI）
+  main.rs         起動、クリップボード監視、画像の取り込み、共有状態
+  popup.rs        呼び出す窓
+  settings.rs     設定画面
+  text_input.rs   1 行の入力欄（IME 対応）
+  text_area.rs    複数行の入力欄（定型文の本文）
+  tray.rs         トレイ
+  updater.rs      アプリ内アップデート（latest.json と署名の確認）
+  win.rs          Windows 依存部分（ホットキー、窓の位置、キー送信、自動起動）
+  config.rs, theme.rs, clip.rs  設定・配色・クリップボード
+gpui-proto/installer/ NSIS インストーラー（Tauri 版と同じ場所・同じアンインストール情報に入れる）
+src/                  macOS 版のフロントエンド（素の HTML/JS、ビルド工程なし）
   index.html, main.js   呼び出す窓
   settings.html         設定画面
   style.css, themes.js  見た目・テーマ
@@ -66,21 +83,24 @@ OS 依存の処理は `platform_*.rs` に集約しており、同名の関数群
 
 ```powershell
 cargo test --manifest-path src-tauri/Cargo.toml
+cargo test --release --manifest-path gpui-proto/Cargo.toml
 ```
+
+公開中のリリースの署名を確認するテストは、ネットワークを使うので普段は動きません（`cargo test -- --ignored` で動きます）。
 
 安全フィルターの画像モデルを使うテストは、環境変数 `CLP_TEST_MODEL` にモデルのパスを入れたときだけ動きます。
 
 ## リリース手順
 
-`v` で始まるタグを push すると、GitHub Actions（[`.github/workflows/build.yml`](../../.github/workflows/build.yml)）が Windows / macOS 版をビルドし、Releases に自動で載せます。
-同時に、アプリ内アップデート用の `latest.json` と署名ファイルも公開されます。
+`v` で始まるタグを push すると、GitHub Actions（[`.github/workflows/build.yml`](../../.github/workflows/build.yml)）が Windows 版（GPUI、NSIS インストーラー）と macOS 版（Tauri）をビルドし、Releases に自動で載せます。
+最後に、両方の署名をまとめたアプリ内アップデート用の `latest.json` を作ります。署名の鍵は両方で同じです。
 
 ### 初回だけ必要な設定（アップデート署名鍵）
 
 アプリ内アップデートは、署名鍵で更新ファイルを検証します。
 
 1. 鍵を作る: `npx tauri signer generate -w ~/.tauri/clp.key`
-2. 公開鍵（`clp.key.pub` の中身）を `src-tauri/tauri.conf.json` の `plugins.updater.pubkey` に入れる（設定済み）
+2. 公開鍵（`clp.key.pub` の中身）を `src-tauri/tauri.conf.json` の `plugins.updater.pubkey` と `gpui-proto/src/updater.rs` の `PUBKEY` に入れる（設定済み）
 3. 秘密鍵とパスワードを、リポジトリの Secrets に登録する
    - `TAURI_SIGNING_PRIVATE_KEY`: `clp.key` の中身
    - `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`: 鍵のパスワード
@@ -89,7 +109,7 @@ cargo test --manifest-path src-tauri/Cargo.toml
 
 ### 版を出す
 
-1. `src-tauri/tauri.conf.json` と `src-tauri/Cargo.toml` の `version` を上げる（`latest.json` の版はここから決まります）
+1. `gpui-proto/Cargo.toml`、`src-tauri/tauri.conf.json`、`src-tauri/Cargo.toml` の `version` をそろえて上げる（タグと合わないと CI が止まります）
 2. コミットして push する
 3. タグを打って push する
 
