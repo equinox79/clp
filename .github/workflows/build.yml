@@ -7,22 +7,108 @@ on:
   pull_request:
   workflow_dispatch:
 
+# Windows は GPUI 版（gpui-proto/）、macOS はしばらく Tauri 版（src-tauri/）を配る。
+# v* タグのときは GitHub Releases に成果物を載せ、最後に両方をまとめた latest.json（アプリ内の更新用）を作る。
+# 更新の署名は両方とも同じ鍵（TAURI_SIGNING_PRIVATE_KEY）なので、Tauri 版の利用者もそのまま GPUI 版へ更新できる。
+
 jobs:
-  build:
-    # v* タグのときは GitHub Releases に成果物と latest.json（アプリ内アップデート用）を載せる
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
     permissions:
       contents: write
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - name: windows
-            os: windows-latest
-            bundles: nsis
-          - name: macos-arm64
-            os: macos-latest
-            bundles: app,dmg
-    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check versions match the tag
+        run: |
+          v="${GITHUB_REF_NAME#v}"
+          grep -q "^version = \"$v\"" gpui-proto/Cargo.toml || { echo "gpui-proto/Cargo.toml の version が $v ではありません"; exit 1; }
+          grep -q "\"version\": \"$v\"" src-tauri/tauri.conf.json || { echo "src-tauri/tauri.conf.json の version が $v ではありません"; exit 1; }
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 || \
+            gh release create "$GITHUB_REF_NAME" --title "clp $GITHUB_REF_NAME" \
+              --notes "更新内容は下の変更履歴を参照してください。インストール・更新の方法は README を参照。"
+
+  windows:
+    needs: release
+    # タグ以外（main への push・PR）では release が飛ばされるので、そのまま動かす
+    if: always() && (needs.release.result == 'success' || needs.release.result == 'skipped')
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.100.0"
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: gpui-proto
+
+      - name: Build
+        working-directory: gpui-proto
+        run: cargo build --release
+
+      - name: Test
+        working-directory: gpui-proto
+        run: cargo test --release
+
+      - name: Installer (NSIS)
+        run: |
+          v=$(grep -m1 '^version = ' gpui-proto/Cargo.toml | sed 's/version = "\(.*\)"/\1/')
+          echo "VERSION=$v" >> "$GITHUB_ENV"
+          command -v makensis >/dev/null || [ -x "/c/Program Files (x86)/NSIS/makensis.exe" ] || choco install nsis -y --no-progress
+          mk=$(command -v makensis || echo "/c/Program Files (x86)/NSIS/makensis.exe")
+          mkdir -p dist
+          "$mk" -V2 -DVERSION="$v" -DEXE="$(cygpath -w "$PWD/gpui-proto/target/release/clp.exe")" \
+            -DOUT="$(cygpath -w "$PWD/dist/clp_${v}_x64-setup.exe")" gpui-proto/installer/clp.nsi
+          cp gpui-proto/target/release/clp.exe dist/clp.exe
+
+      - uses: actions/setup-node@v4
+        if: startsWith(github.ref, 'refs/tags/v')
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Sign for the updater
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          npm ci
+          npx tauri signer sign "dist/clp_${VERSION}_x64-setup.exe"
+          test -s "dist/clp_${VERSION}_x64-setup.exe.sig"
+
+      - name: Upload to release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release upload "$GITHUB_REF_NAME" \
+            "dist/clp_${VERSION}_x64-setup.exe" "dist/clp_${VERSION}_x64-setup.exe.sig" dist/clp.exe --clobber
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: clp-windows
+          path: |
+            dist/clp.exe
+            dist/*-setup.exe
+
+  macos:
+    needs: release
+    if: always() && (needs.release.result == 'success' || needs.release.result == 'skipped')
+    runs-on: macos-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
 
@@ -39,7 +125,7 @@ jobs:
 
       - run: npm ci
 
-      - name: Build (and release on tag)
+      - name: Build (and upload on tag)
         uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -48,31 +134,45 @@ jobs:
         with:
           tagName: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || '' }}
           releaseName: clp ${{ github.ref_name }}
-          releaseBody: "更新内容は下の変更履歴を参照してください。インストール・更新の方法は README を参照。"
           releaseDraft: false
           prerelease: false
-          includeUpdaterJson: true
-          args: --bundles ${{ matrix.bundles }}
+          # latest.json は最後の updater-json ジョブで Windows とまとめて作る
+          includeUpdaterJson: false
+          args: --bundles app,dmg
 
-      - name: Attach portable clp.exe to release
-        if: matrix.name == 'windows' && startsWith(github.ref, 'refs/tags/v')
-        shell: bash
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh release upload "${{ github.ref_name }}" src-tauri/target/release/clp.exe --clobber
-
-      - name: Upload (Windows)
-        if: matrix.name == 'windows'
-        uses: actions/upload-artifact@v4
-        with:
-          name: clp-windows
-          path: |
-            src-tauri/target/release/clp.exe
-            src-tauri/target/release/bundle/nsis/*.exe
-
-      - name: Upload (macOS)
-        if: matrix.name == 'macos-arm64'
-        uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v4
         with:
           name: clp-macos-arm64
           path: src-tauri/target/release/bundle/dmg/*.dmg
+
+  updater-json:
+    needs: [windows, macos]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Make latest.json
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+        run: |
+          tag="$GITHUB_REF_NAME"; v="${tag#v}"
+          base="https://github.com/$REPO/releases/download/$tag"
+          mkdir sig && cd sig
+          gh release download "$tag" -R "$REPO" -p '*.sig'
+          ls -l
+          win="clp_${v}_x64-setup.exe"
+          mac=$(ls *.app.tar.gz.sig | head -n1); mac="${mac%.sig}"
+          # 署名は末尾の改行を落として入れる（$(cat) が落とす）
+          jq -n --arg v "$v" --arg date "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            --arg wurl "$base/$win" --arg wsig "$(cat "$win.sig")" \
+            --arg murl "$base/$mac" --arg msig "$(cat "$mac.sig")" \
+            '{version: $v, notes: "", pub_date: $date, platforms: {
+               "windows-x86_64": {signature: $wsig, url: $wurl},
+               "windows-x86_64-nsis": {signature: $wsig, url: $wurl},
+               "darwin-aarch64": {signature: $msig, url: $murl},
+               "darwin-aarch64-app": {signature: $msig, url: $murl}
+             }}' > ../latest.json
+          cd .. && cat latest.json
+          gh release upload "$tag" -R "$REPO" latest.json --clobber

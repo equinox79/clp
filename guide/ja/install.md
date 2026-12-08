@@ -17,7 +17,8 @@
 | `clp.exe` | インストール不要の単体版。好きなフォルダに置いて起動できます |
 
 初回起動時に SmartScreen の警告が出たら、「詳細情報」→「実行」を選びます（コード署名をしていないためです）。
-動作には WebView2 が必要です（Windows 11 には標準で入っています。Windows 10 は[こちら](https://developer.microsoft.com/microsoft-edge/webview2/)）。
+
+v0.2.0 から、Windows 版は画面の作り方を変えました（WebView をやめて GPU で描く GPUI に移行）。WebView2 は不要になり、メモリの使用量は以前の約半分です。v0.1.x からはアプリ内アップデートでそのまま移れます。履歴・設定・定型文はそのまま引き継がれます。
 
 ## macOS
 

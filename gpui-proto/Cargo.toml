@@ -1,0 +1,49 @@
+[package]
+name = "clp"
+version = "0.2.0"
+edition = "2024"
+description = "高速なクリップボード履歴ツール（GPUI 版）"
+
+[[bin]]
+name = "clp"
+path = "src/main.rs"
+
+[features]
+# 本家（Tauri 版）と並べて動かす開発用。データは %APPDATA%\clp-gpui に分け、初回だけ本家のデータを複製する
+side-by-side = []
+
+[build-dependencies]
+winresource = "0.1"
+
+[dependencies]
+# gpui-test と同じリビジョンに固定（crates.io 版は古い）
+gpui = { git = "https://github.com/zed-industries/zed", rev = "278361180c07efbbe137a99321888c3c5a014aa4" }
+gpui_platform = { git = "https://github.com/zed-industries/zed", rev = "278361180c07efbbe137a99321888c3c5a014aa4" }
+futures = "0.3"
+raw-window-handle = "0.6"
+unicode-segmentation = "1"
+chrono = "0.4"
+arboard = "3.7"
+tray-icon = "0.21"
+png = "0.17"
+image = { version = "0.25.10", default-features = false }
+# src-tauri から流用する store.rs / snippets.rs / i18n.rs が使うもの
+rusqlite = { version = "0.43.0", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "1.2.1"
+sys-locale = "0.3"
+unicode-normalization = "0.1.26"
+base64 = "0.22"
+# safety.rs（安全フィルター）
+tract-onnx = { version = "0.23.11", default-features = false }
+ureq = "3.5.2"
+sha2 = "0.11.3"
+# アプリ内の更新（latest.json の署名確認）
+minisign-verify = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62.2", features = ["Win32_Foundation", "Win32_System_DataExchange", "Win32_UI_WindowsAndMessaging", "Win32_UI_Input_KeyboardAndMouse", "Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_UI_HiDpi", "Win32_System_Threading"] }
+
+[profile.release]
+debug = false

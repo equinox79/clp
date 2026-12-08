@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/assets/hero-ja.png" alt="clp — コピーした文字を、あとから検索して貼り付ける" width="860">
+  <img src="docs/assets/hero-ja.png" alt="clp — 軽快なクリップボード履歴ツール" width="860">
 </p>
 
 <p align="center">
@@ -18,7 +18,7 @@
 
 # clp
 
-テキストと画像に対応した、高速なクリップボード履歴ツールです（Windows / macOS）。
+テキストと画像に対応した、軽快なクリップボード履歴ツールです（Windows / macOS）。
 コピーしたものを自動で記録し、ホットキーで呼び出した窓で検索して、そのまま前のアプリへ貼り付けます。
 
 ## できること
@@ -31,7 +31,7 @@
 - **見えない文字が見える** — プレビューで改行・タブ・行末の空白・全角空白などを記号で表示。
 - **残したくないものは残さない** — 除外するアプリ、記録の一時停止、パスワードマネージャーのコピー除外、任意の[安全フィルター](guide/ja/settings.md#安全フィルター)。
 - **好みに合わせて** — テーマ（ライト7種・ダーク3種）、すりガラス、キー割り当ての変更、8言語（追加も可能）。
-- **軽くて、手元だけで完結** — Tauri v2 + Rust。履歴は端末内の SQLite に保存し、外部へは送りません。アプリ内アップデートに対応。
+- **軽くて、手元だけで完結** — Windows 版は Rust + [GPUI](https://www.gpui.rs/)（GPU で描く UI）で、WebView を使いません。履歴は端末内の SQLite に保存し、外部へは送りません。アプリ内アップデートに対応。
 
 実際の動きは[紹介ページのデモ](https://equinox79.github.io/clp/)でブラウザから試せます。
 
@@ -67,11 +67,11 @@
 
 ## 開発に参加する
 
-Tauri v2 + Rust + 素の HTML/JS（フロントエンドのビルド工程なし）で作っています。
+Windows 版は Rust + GPUI（`gpui-proto/`）、macOS 版は Tauri v2 + Rust + 素の HTML/JS（`src-tauri/` と `src/`）で作っています。履歴・定型文・言語・安全フィルターのコードは両方で共通です。
 
 ```powershell
-npm install
-npx tauri dev
+cd gpui-proto
+cargo run --release
 ```
 
 ビルドに必要なもの、コードの構成、リリースの流れは [開発者向け](guide/ja/development.md) にまとめています。不具合や要望は [Issues](https://github.com/equinox79/clp/issues) へどうぞ。
