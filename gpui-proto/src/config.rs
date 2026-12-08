@@ -159,6 +159,47 @@ pub fn to_keystroke(combo: &str) -> Option<String> {
     Some(out)
 }
 
+/// 名前付きのキー（保存形式）。GPUI のキー名からの逆引きに使う
+const NAMED: &[&str] = &[
+    "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Enter", "Tab", "Escape", "Backspace", "Delete", "Insert",
+    "Home", "End", "PageUp", "PageDown", "Space", "Backquote", "Minus", "Equal", "Comma", "Period", "Slash",
+    "Semicolon", "Quote", "BracketLeft", "BracketRight", "Backslash",
+];
+
+/// GPUI のキー名（"a" "f5" "down"）→ 保存形式（"A" "F5" "ArrowDown"）。対応外は None
+pub fn from_gpui_key(k: &str) -> Option<String> {
+    if let Some(n) = NAMED.iter().find(|n| gpui_key(n).as_deref() == Some(k)) {
+        return Some(n.to_string());
+    }
+    let ok = gpui_key(k)?;
+    Some(if ok.starts_with('f') && ok.len() > 1 { ok.to_uppercase() } else { ok.to_ascii_uppercase() })
+}
+
+/// 押されたキー → 保存形式 "Ctrl+Shift+K"
+pub fn combo(m: &gpui::Modifiers, key: &str) -> String {
+    let mut p: Vec<&str> = vec![];
+    if m.control {
+        p.push("Ctrl");
+    }
+    if m.alt {
+        p.push("Alt");
+    }
+    if m.shift {
+        p.push("Shift");
+    }
+    if m.platform {
+        p.push("Super");
+    }
+    p.push(key);
+    p.join("+")
+}
+
+/// 修飾キーなしで割り当てられるキー（文字入力と衝突しないもの）
+pub fn plain_ok(key: &str) -> bool {
+    matches!(key, "Enter" | "Tab" | "Escape" | "Delete" | "PageUp" | "PageDown" | "ArrowUp" | "ArrowDown")
+        || (key.starts_with('F') && key[1..].parse::<u8>().is_ok_and(|n| (1..=12).contains(&n)))
+}
+
 /// 保存形式 → 表示用（Windows: "Ctrl+J" / "↓" / "Esc"）
 pub fn label(combo: &str) -> String {
     combo
@@ -190,5 +231,10 @@ mod tests {
         assert_eq!(to_keystroke("F5").as_deref(), Some("f5"));
         assert_eq!(to_keystroke("Ctrl+Bogus"), None);
         assert_eq!(label("Ctrl+ArrowDown"), "Ctrl+↓");
+        assert_eq!(from_gpui_key("down").as_deref(), Some("ArrowDown"));
+        assert_eq!(from_gpui_key("k").as_deref(), Some("K"));
+        assert_eq!(from_gpui_key("f5").as_deref(), Some("F5"));
+        assert_eq!(from_gpui_key("enter").as_deref(), Some("Enter"));
+        assert_eq!(from_gpui_key("shift"), None);
     }
 }

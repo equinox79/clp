@@ -85,7 +85,6 @@ pub struct Popup {
     focus: FocusHandle,
     hwnd: isize,
     prev_window: isize,
-    hotkey: String,
     os_dark: bool,
     /// ホットキーを受けた時刻（次の描画で、表示までの時間を測る）
     pending: Option<Instant>,
@@ -95,7 +94,6 @@ pub struct Popup {
 impl Popup {
     pub fn new(
         shared: Arc<Shared>,
-        hotkey: String,
         rx: UnboundedReceiver<(Instant, isize)>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -120,9 +118,8 @@ impl Popup {
         .detach();
 
         // ほかの窓に移ったら隠す（設定でオフにできる）
-        let close_on_blur = shared.cfg.close_on_blur;
         cx.observe_window_activation(window, move |this, window, _| {
-            if close_on_blur && !window.is_window_active() {
+            if this.shared.cfg().close_on_blur && !window.is_window_active() {
                 win::hide(this.hwnd);
             }
         })
@@ -148,7 +145,6 @@ impl Popup {
             focus: cx.focus_handle(),
             hwnd,
             prev_window: 0,
-            hotkey,
             os_dark: is_dark(window.appearance()),
             pending: None,
             last_ms: None,
@@ -231,7 +227,14 @@ impl Popup {
         self.mode = Mode::History;
         self.input.update(cx, |i, cx| i.set_text("", cx)); // Changed → refresh
         self.refresh(cx);
-        win::show_at(self.hwnd, &self.shared.cfg.position, crate::WIN_W, crate::WIN_H);
+        // すりガラスは設定画面で切り替えられるので、出すたびに合わせる
+        window.set_background_appearance(if self.shared.cfg().glass {
+            gpui::WindowBackgroundAppearance::Blurred
+        } else {
+            gpui::WindowBackgroundAppearance::Opaque
+        });
+        let pos = self.shared.cfg().position.clone();
+        win::show_at(self.hwnd, &pos, crate::WIN_W, crate::WIN_H);
         window.focus(&self.input.focus_handle(cx), cx);
         window.refresh();
         cx.notify();
@@ -330,14 +333,15 @@ impl Popup {
         let k = &e.keystroke;
         let Some(d) = k.key.parse::<usize>().ok().filter(|_| k.key.len() == 1) else { return };
         let m = &k.modifiers;
-        let quick = match self.shared.cfg.keys.quick_mod.as_str() {
+        let keys = self.shared.cfg().keys.clone();
+        let quick = match keys.quick_mod.as_str() {
             "Ctrl" => m.control && !m.alt && !m.shift && !m.platform,
             "Shift" => m.shift && !m.control && !m.alt && !m.platform,
             "Super" => m.platform && !m.control && !m.alt && !m.shift,
             _ => m.alt && !m.control && !m.shift && !m.platform,
         };
         let bare = !m.modified()
-            && self.shared.cfg.keys.bare_digits
+            && keys.bare_digits
             && self.mode == Mode::Snippets
             && self.input.read(cx).text().is_empty();
         if quick || bare {
@@ -348,7 +352,7 @@ impl Popup {
     }
 
     fn theme(&self) -> Theme {
-        theme::get(&self.shared.cfg.theme, self.os_dark)
+        theme::get(&self.shared.cfg().theme, self.os_dark)
     }
 
     fn render_row(&self, ix: usize, terms: &[String], t: &Theme, fs: f32) -> gpui::Stateful<gpui::Div> {
@@ -401,7 +405,7 @@ impl Popup {
     }
 
     fn hint(&self) -> String {
-        let k = &self.shared.cfg.keys;
+        let k = &self.shared.cfg().keys.clone();
         let first = |v: &Vec<String>| v.first().map(|s| config::label(s)).unwrap_or_default();
         let quick = format!("{}+{}", config::label(&k.quick_mod), self.shared.tr("hint.digit"));
         let mut s = self.shared.tr("hint");
@@ -448,7 +452,7 @@ impl Render for Popup {
             });
         }
         let t = self.theme();
-        let cfg = &self.shared.cfg;
+        let cfg = self.shared.cfg().clone();
         let fs = cfg.font_size.clamp(10, 28) as f32;
         // すりガラスのときは背景を半透明にして、OS のぼかしを透かす
         let op = if cfg.glass { (100 - cfg.glass_transparency.min(80)) as f32 / 100. } else { 1. };
@@ -570,7 +574,7 @@ impl Render for Popup {
 
         let perf = format!(
             "{}  ·  {}",
-            self.hotkey,
+            config::label(&self.shared.hotkey.lock().unwrap()),
             self.last_ms.map(|m| format!("{m:.0}ms")).unwrap_or("–".into())
         );
         div()

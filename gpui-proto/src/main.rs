@@ -18,6 +18,7 @@ mod safety;
 mod clip;
 mod config;
 mod popup;
+mod settings;
 mod text_input;
 mod theme;
 mod tray;
@@ -25,7 +26,7 @@ mod win;
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, RwLock, RwLockReadGuard};
 use std::time::{Duration, Instant};
 
 use gpui::{App, Bounds, WindowBackgroundAppearance, WindowBounds, WindowKind, WindowOptions, prelude::*, px, size};
@@ -47,7 +48,7 @@ pub struct SnipDto {
 
 pub struct Shared {
     pub dir: PathBuf,
-    pub cfg: Config,
+    cfg: RwLock<Config>,
     pub store: Mutex<Store>,
     pub snips: Mutex<Snippets>,
     /// 自分で書き戻したクリップボードの内容（再記録しないため）
@@ -55,14 +56,48 @@ pub struct Shared {
     /// 記録の一時停止（トレイから切り替え。再起動で解除）
     pub paused: AtomicBool,
     /// 安全フィルター（設定でオンのときだけ使う）
-    safe: safety::Safety,
-    dict: serde_json::Map<String, serde_json::Value>,
+    pub safe: safety::Safety,
+    dict: RwLock<serde_json::Map<String, serde_json::Value>>,
+    /// 実際に登録できた呼び出しキー（設定のキーが使用中なら代わりのキー）
+    pub hotkey: Mutex<String>,
+    /// 最近コピーしたアプリ（設定画面の「記録しないアプリ」の候補）
+    pub recent: Mutex<Vec<String>>,
 }
 
 impl Shared {
     /// 表示用の文言（訳がなければキーをそのまま）
     pub fn tr(&self, key: &str) -> String {
-        self.dict.get(key).and_then(|v| v.as_str()).unwrap_or(key).to_string()
+        self.dict.read().unwrap().get(key).and_then(|v| v.as_str()).unwrap_or(key).to_string()
+    }
+
+    /// {name} を置き換えた文言
+    pub fn trv(&self, key: &str, vars: &[(&str, &str)]) -> String {
+        let mut s = self.tr(key);
+        for (k, v) in vars {
+            s = s.replace(&format!("{{{k}}}"), v);
+        }
+        s
+    }
+
+    pub fn cfg(&self) -> RwLockReadGuard<'_, Config> {
+        self.cfg.read().unwrap()
+    }
+
+    /// 設定を変えて config.toml に書き出す（本家と同じ形式）
+    pub fn update_cfg(&self, f: impl FnOnce(&mut Config)) {
+        let mut c = self.cfg.write().unwrap();
+        f(&mut c);
+        let body = toml::to_string_pretty(&*c).unwrap_or_default();
+        let _ = std::fs::write(
+            self.dir.join("config.toml"),
+            format!("# clp の設定。設定画面から変更できます（直接編集した場合は再起動してください）\n{body}"),
+        );
+    }
+
+    /// 表示言語を読み直す
+    pub fn reload_dict(&self) {
+        let lang = self.cfg().language.clone();
+        *self.dict.write().unwrap() = i18n::dict(&self.dir, &i18n::resolve(&lang, &self.dir));
     }
 }
 
@@ -111,21 +146,27 @@ fn on_clipboard_changed(sh: &Shared) {
         return;
     }
     let src = win::foreground_app();
-    if !src.is_empty() && sh.cfg.exclude_apps.iter().any(|e| src.contains(&e.to_lowercase())) {
+    if !src.is_empty() && src != "clp-gpui.exe" {
+        let mut r = sh.recent.lock().unwrap();
+        r.retain(|x| x != &src);
+        r.insert(0, src.clone());
+        r.truncate(8);
+    }
+    if !src.is_empty() && sh.cfg().exclude_apps.iter().any(|e| src.contains(&e.to_lowercase())) {
         return;
     }
     let Some(text) = clip::get_text() else {
         capture_image(sh);
         return;
     };
-    if text.trim().is_empty() || text.len() > sh.cfg.max_kb * 1024 {
+    if text.trim().is_empty() || text.len() > sh.cfg().max_kb * 1024 {
         return;
     }
     let h = fnv(&text);
     if sh.self_hash.compare_exchange(h, 0, Ordering::SeqCst, Ordering::SeqCst).is_ok() {
         return; // 自分が書き戻したもの
     }
-    if sh.cfg.safety && sh.safe.text_flagged(&text) {
+    if sh.cfg().safety && sh.safe.text_flagged(&text) {
         return;
     }
     sh.store.lock().unwrap().insert(&text);
@@ -133,7 +174,7 @@ fn on_clipboard_changed(sh: &Shared) {
 
 /// クリップボードの画像を PNG にして履歴に保存する
 fn capture_image(sh: &Shared) {
-    if sh.cfg.max_images == 0 {
+    if sh.cfg().max_images == 0 {
         return;
     }
     let Some((w, h, rgba)) = clip::get_image() else { return };
@@ -145,7 +186,7 @@ fn capture_image(sh: &Shared) {
         return;
     }
     // 不適切と判定、またはモデル未取得で判定できない画像は記録しない
-    if sh.cfg.safety && !matches!(sh.safe.image_verdict(w, h, &rgba), safety::Verdict::Ok) {
+    if sh.cfg().safety && !matches!(sh.safe.image_verdict(w, h, &rgba), safety::Verdict::Ok) {
         return;
     }
     let Some(png) = clip::encode_png(w, h, &rgba) else { return };
@@ -171,6 +212,13 @@ fn start_monitor(sh: Arc<Shared>) {
     });
 }
 
+/// キーバインドを（設定に合わせて）すべて作り直す
+pub fn bind_all_keys(sh: &Shared, cx: &mut App) {
+    cx.clear_key_bindings();
+    text_input::bind_keys(cx);
+    popup::bind_keys(&sh.cfg(), cx);
+}
+
 fn main() {
     let startup = Instant::now();
     let dir = data_dir();
@@ -180,29 +228,29 @@ fn main() {
     let dict = i18n::dict(&dir, &i18n::resolve(&cfg.language, &dir));
     let hotkey_cfg = cfg.hotkey.clone();
     let glass = cfg.glass;
+    let (tx, rx) = futures::channel::mpsc::unbounded();
+    let show_tx = tx.clone();
+    let hotkey = win::start_hotkey(hotkey_cfg, tx);
     let sh = Arc::new(Shared {
         safe: safety::Safety::new(dir.clone()),
         dir,
-        cfg,
+        cfg: RwLock::new(cfg),
         store: Mutex::new(store),
         snips: Mutex::new(snips),
         self_hash: AtomicU64::new(0),
         paused: AtomicBool::new(false),
-        dict,
+        dict: RwLock::new(dict),
+        hotkey: Mutex::new(hotkey.clone()),
+        recent: Mutex::new(Vec::new()),
     });
     start_monitor(sh.clone());
-    let (tx, rx) = futures::channel::mpsc::unbounded();
-    let show_tx = tx.clone();
-    let hotkey = win::start_hotkey(hotkey_cfg, tx);
 
     application().run(move |cx: &mut App| {
-        text_input::bind_keys(cx);
-        popup::bind_keys(&sh.cfg, cx);
+        bind_all_keys(&sh, cx);
         let bounds = Bounds::centered(None, size(px(WIN_W), px(WIN_H)), cx);
         let sh_tray = sh.clone();
         let sh = sh.clone();
         log(&format!("startup {:.0}ms hotkey {hotkey}", startup.elapsed().as_secs_f64() * 1000.));
-        let hotkey = hotkey.clone();
         let rx = Mutex::new(Some(rx));
         cx.open_window(
             WindowOptions {
@@ -219,7 +267,7 @@ fn main() {
             },
             move |window, cx| {
                 let rx = rx.lock().unwrap().take().expect("window opened twice");
-                cx.new(|cx| popup::Popup::new(sh.clone(), hotkey.clone(), rx, window, cx))
+                cx.new(|cx| popup::Popup::new(sh.clone(), rx, window, cx))
             },
         )
         .detach_and_log_err(cx);

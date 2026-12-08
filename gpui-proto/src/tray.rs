@@ -1,5 +1,5 @@
 //! トレイアイコンとメニュー（tray-icon クレート）。GPUI のメインスレッドで作り、イベントはチャネルで受ける。
-//! 「設定…」は設定画面ができるまで config.toml を開く（変更は再起動で反映）
+//! 「設定…」で設定窓を開く。メニューの文言は起動時の言語のまま（言語を変えたら再起動で反映）
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Instant;
@@ -80,7 +80,10 @@ pub fn start(sh: Arc<Shared>, show: UnboundedSender<(Instant, isize)>, cx: &mut 
                         win::set_autostart(on);
                         m_auto.set_checked(win::autostart_enabled());
                     }
-                    "settings" => win::open_text(&sh.dir.join("config.toml")),
+                    "settings" => {
+                        let sh2 = sh.clone();
+                        let _ = cx.update(|cx| crate::settings::open(sh2, cx));
+                    }
                     "quit" => {
                         let _ = cx.update(|cx| cx.quit());
                     }

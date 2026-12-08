@@ -1,8 +1,11 @@
 //! Windows 依存部分。src-tauri/src/platform_win.rs から、試作に要るものだけを持ってきた。
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
 use futures::channel::mpsc::UnboundedSender;
-use windows::Win32::Foundation::{HWND, POINT};
+use windows::Win32::Foundation::{HWND, LPARAM, POINT, WPARAM};
+use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::Graphics::Gdi::{
     ClientToScreen, GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint,
 };
@@ -14,8 +17,8 @@ use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 use windows::Win32::UI::WindowsAndMessaging::{
     GUITHREADINFO, GetCursorPos, GetForegroundWindow, GetGUIThreadInfo, GetMessageW, GetWindowThreadProcessId,
-    MSG, SW_HIDE, SW_SHOW, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER, SetForegroundWindow, SetWindowPos,
-    ShowWindow, WM_HOTKEY,
+    MSG, PM_NOREMOVE, PeekMessageW, PostThreadMessageW, SW_HIDE, SW_SHOW, SWP_NOACTIVATE, SWP_NOSIZE,
+    SWP_NOZORDER, SetForegroundWindow, SetWindowPos, ShowWindow, WM_APP, WM_HOTKEY,
 };
 use windows::core::w;
 
@@ -166,6 +169,12 @@ pub fn open_text(p: &std::path::Path) {
     let _ = std::process::Command::new("notepad.exe").arg(p).spawn();
 }
 
+/// フォルダを開く（無ければ作る。無いまま渡すとエクスプローラーはドキュメントを開いてしまう）
+pub fn open_folder(p: &std::path::Path) {
+    let _ = std::fs::create_dir_all(p);
+    let _ = std::process::Command::new("explorer.exe").arg(p).spawn();
+}
+
 pub fn hide(hwnd: isize) {
     unsafe {
         let _ = ShowWindow(h(hwnd), SW_HIDE);
@@ -262,26 +271,70 @@ fn parse_hotkey(s: &str) -> Option<(HOT_KEY_MODIFIERS, u32)> {
     Some((m, vk))
 }
 
+/// ホットキーのスレッド（登録し直しの依頼を送る先）
+static HK_THREAD: AtomicU32 = AtomicU32::new(0);
+/// 登録し直しの依頼（新しいキー, 結果の返し先）
+static HK_REQ: Mutex<Option<((HOT_KEY_MODIFIERS, u32), std::sync::mpsc::Sender<bool>)>> = Mutex::new(None);
+const WM_REREGISTER: u32 = WM_APP + 1;
+
 /// 専用スレッドでグローバルホットキーを登録し、押されたら (時刻, 直前の前面窓) を送る。
 /// 設定のキーが使用中（本家 clp が起動中など）なら Ctrl+Alt+B にする。戻り値は使ったキーの表示名
 pub fn start_hotkey(combo: String, tx: UnboundedSender<(Instant, isize)>) -> String {
     let (ready_tx, ready_rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || unsafe {
-        let (mods, vk) = parse_hotkey(&combo).unwrap_or((MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, 'V' as u32));
-        let name = if RegisterHotKey(None, 1, mods, vk).is_ok() {
+        // スレッドのメッセージキューを先に作る（PostThreadMessage を受けられるように）
+        let mut msg = MSG::default();
+        let _ = PeekMessageW(&mut msg, None, 0, 0, PM_NOREMOVE);
+        HK_THREAD.store(GetCurrentThreadId(), Ordering::SeqCst);
+        let fallback = (MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, 'B' as u32);
+        let mut cur = parse_hotkey(&combo).unwrap_or((MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, 'V' as u32));
+        let name = if RegisterHotKey(None, 1, cur.0, cur.1).is_ok() {
             combo
-        } else if RegisterHotKey(None, 1, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, 'B' as u32).is_ok() {
+        } else if RegisterHotKey(None, 1, fallback.0, fallback.1).is_ok() {
+            cur = fallback;
             "Ctrl+Alt+B".into()
         } else {
             "（登録失敗）".into()
         };
         let _ = ready_tx.send(name);
-        let mut msg = MSG::default();
         while GetMessageW(&mut msg, None, 0, 0).as_bool() {
             if msg.message == WM_HOTKEY {
                 let _ = tx.unbounded_send((Instant::now(), foreground()));
+            } else if msg.message == WM_REREGISTER
+                && let Some((new, reply)) = HK_REQ.lock().unwrap().take()
+            {
+                let _ = UnregisterHotKey(None, 1);
+                let ok = RegisterHotKey(None, 1, new.0, new.1).is_ok();
+                if ok {
+                    cur = new;
+                } else {
+                    let _ = RegisterHotKey(None, 1, cur.0, cur.1);
+                }
+                let _ = reply.send(ok);
             }
         }
     });
     ready_rx.recv().unwrap_or_else(|_| "（登録失敗）".into())
+}
+
+/// 呼び出しキーとして使える形か（RegisterHotKey に渡せるか）
+pub fn hotkey_supported(combo: &str) -> bool {
+    parse_hotkey(combo).is_some()
+}
+
+/// 呼び出しキーを登録し直す。使えなければ元のキーのまま false
+pub fn set_hotkey(combo: &str) -> bool {
+    let Some(k) = parse_hotkey(combo) else { return false };
+    let tid = HK_THREAD.load(Ordering::SeqCst);
+    if tid == 0 {
+        return false;
+    }
+    let (tx, rx) = std::sync::mpsc::channel();
+    *HK_REQ.lock().unwrap() = Some((k, tx));
+    unsafe {
+        if PostThreadMessageW(tid, WM_REREGISTER, WPARAM(0), LPARAM(0)).is_err() {
+            return false;
+        }
+    }
+    rx.recv_timeout(Duration::from_secs(2)).unwrap_or(false)
 }

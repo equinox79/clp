@@ -54,6 +54,8 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new(m!("x"), Cut, ctx),
         KeyBinding::new("home", Home, ctx),
         KeyBinding::new("end", End, ctx),
+        // Enter で確定する欄（設定画面）だけ。検索欄の Enter は窓側の貼り付けに使う
+        KeyBinding::new("enter", Enter, Some("TextInput && submit")),
     ]);
 }
 
@@ -72,6 +74,9 @@ pub struct TextInput {
     last_layout: Option<ShapedLine>,
     last_bounds: Option<Bounds<Pixels>>,
     is_selecting: bool,
+    /// Enter で Submitted を出す
+    submit: bool,
+    font_size: f32,
 }
 
 impl EventEmitter<InputEvent> for TextInput {}
@@ -88,7 +93,16 @@ impl TextInput {
             last_layout: None,
             last_bounds: None,
             is_selecting: false,
+            submit: false,
+            font_size: 16.,
         }
+    }
+
+    /// 設定画面向け（Enter で確定、小さめの文字）
+    pub fn form(mut self) -> Self {
+        self.submit = true;
+        self.font_size = 13.;
+        self
     }
 
     pub fn text(&self) -> &str {
@@ -649,6 +663,9 @@ impl Render for TextInput {
         if self.content.is_empty() {
             kc.add("empty");
         }
+        if self.submit {
+            kc.add("submit");
+        }
         div()
             .flex()
             .flex_1()
@@ -672,10 +689,10 @@ impl Render for TextInput {
             .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_mouse_move(cx.listener(Self::on_mouse_move))
-            .h(px(30.))
+            .h(px(self.font_size + 14.))
             .items_center()
             .overflow_hidden()
-            .text_size(px(16.))
+            .text_size(px(self.font_size))
             .when(!focused, |d| d.opacity(0.8))
             .child(TextElement { input: cx.entity() })
     }

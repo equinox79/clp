@@ -16,6 +16,10 @@ pub struct Theme {
 const LIGHT: Theme = Theme { bg: 0xfbfbfc, fg: 0x1d1d1f, sub: 0x6e6e73, line: 0xe2e2e6, sel: 0xe6efff, mark: 0xffe58a, accent: 0x2f6df6, accent_fg: 0xffffff };
 const DARK: Theme = Theme { bg: 0x232326, fg: 0xececee, sub: 0xb4b4bd, line: 0x38383d, sel: 0x2f3d5c, mark: 0x6b5a12, accent: 0x6c9bff, accent_fg: 0x10131a };
 
+/// 設定画面に並べる順（src/themes.js と同じ）
+pub const IDS: &[&str] =
+    &["auto", "light", "dark", "nord", "solarized-light", "dracula", "mint", "sky", "lavender", "paper", "sakura"];
+
 pub fn get(id: &str, os_dark: bool) -> Theme {
     match id {
         "light" => LIGHT,
