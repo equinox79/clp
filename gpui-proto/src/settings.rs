@@ -1,5 +1,4 @@
 //! 設定画面。src/settings.html の GPUI 版。変更はその場で config.toml に保存し、すぐ反映する。
-//! 定型文は、複数行の入力欄ができるまで snippets.toml をエディタで開く形にしている。
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -14,6 +13,7 @@ use gpui::{
 use serde::{Deserialize, Serialize};
 
 use crate::config::{self, Config, Keys};
+use crate::text_area::TextArea;
 use crate::text_input::{InputEvent, TextInput};
 use crate::theme::{self, Theme};
 use crate::{Shared, SnipDto, clip, i18n, safety, snippets, win};
@@ -120,6 +120,12 @@ pub struct Settings {
     busy: bool,
     /// モデル取得の進み具合（済み, 全体）
     dl: Option<Arc<(AtomicU64, AtomicU64)>>,
+    /// 定型文（編集中の一覧。変更のたびに snippets.toml へ保存）。Err は書式エラー
+    snips: Result<Vec<SnipDto>, String>,
+    snip_idx: usize,
+    snip_title: Entity<TextInput>,
+    snip_body: Entity<TextArea>,
+    snip_del_armed: bool,
 }
 
 impl Settings {
@@ -151,6 +157,22 @@ impl Settings {
             cx.notify();
         })
         .detach();
+        let snip_title = cx.new(|cx| TextInput::new(&sh.tr("snip.ph_title"), "", cx).form());
+        cx.subscribe(&snip_title, |this, input, ev, cx| {
+            if let InputEvent::Changed = ev {
+                let s = input.read(cx).text().to_string();
+                this.edit_snip(|d| d.title = s, cx);
+            }
+        })
+        .detach();
+        let snip_body = cx.new(|cx| TextArea::new(&sh.tr("snip.ph_body"), "", cx));
+        cx.subscribe(&snip_body, |this, input, ev, cx| {
+            if let InputEvent::Changed = ev {
+                let s = input.read(cx).text().to_string();
+                this.edit_snip(|d| d.body = s, cx);
+            }
+        })
+        .detach();
         let mut langs = vec![("auto".to_string(), sh.tr("gen.lang_auto"))];
         langs.extend(i18n::list(&sh.dir));
         let count = sh.store.lock().unwrap().count();
@@ -170,7 +192,69 @@ impl Settings {
             count,
             busy: false,
             dl: None,
+            snips: Ok(vec![]),
+            snip_idx: 0,
+            snip_title,
+            snip_body,
+            snip_del_armed: false,
             sh,
+        }
+    }
+
+    // ---------- 定型文 ----------
+
+    /// snippets.toml から読み直す
+    fn load_snips(&mut self, cx: &mut Context<Self>) {
+        let r = {
+            let mut s = self.sh.snips.lock().unwrap();
+            s.reload_if_changed();
+            s.dto()
+        };
+        self.snips = r;
+        let n = self.snips.as_ref().map(|v| v.len()).unwrap_or(0);
+        self.select_snip(self.snip_idx.min(n.saturating_sub(1)), cx);
+    }
+
+    fn select_snip(&mut self, i: usize, cx: &mut Context<Self>) {
+        self.snip_idx = i;
+        self.snip_del_armed = false;
+        let cur = self.snips.as_ref().ok().and_then(|v| v.get(i).cloned());
+        let (title, body) = cur.map(|s| (s.title, s.body)).unwrap_or_default();
+        // 読み込みで出る Changed は、内容が同じなので edit_snip で無視される
+        self.snip_title.update(cx, |t, cx| t.set_text(&title, cx));
+        self.snip_body.update(cx, |t, cx| t.set_text(&body, cx));
+        cx.notify();
+    }
+
+    /// 選択中の定型文を変えて保存する（内容が変わらなければ何もしない）
+    fn edit_snip(&mut self, f: impl FnOnce(&mut SnipDto), cx: &mut Context<Self>) {
+        let Ok(list) = self.snips.as_mut() else { return };
+        let Some(s) = list.get_mut(self.snip_idx) else { return };
+        let before = (s.title.clone(), s.body.clone());
+        f(s);
+        if before != (s.title.clone(), s.body.clone()) {
+            self.save_snips(cx);
+        }
+    }
+
+    fn save_snips(&mut self, cx: &mut Context<Self>) {
+        let Ok(list) = self.snips.as_ref() else { return };
+        let pairs = list.iter().map(|s| (s.title.clone(), s.body.clone())).collect();
+        let r = self.sh.snips.lock().unwrap().save(pairs);
+        let m = match r {
+            Ok(()) => (self.sh.tr("snip.saved"), false),
+            Err(e) => (self.sh.trv("snip.fail", &[("e", &e)]), true),
+        };
+        self.say("snip", m.0, m.1);
+        cx.notify();
+    }
+
+    /// 一覧を変える操作（追加・移動・複製・削除）。f は新しい選択位置を返す
+    fn change_snips(&mut self, f: impl FnOnce(&mut Vec<SnipDto>, usize) -> Option<usize>, cx: &mut Context<Self>) {
+        let Ok(list) = self.snips.as_mut() else { return };
+        if let Some(i) = f(list, self.snip_idx) {
+            self.save_snips(cx);
+            self.select_snip(i, cx);
         }
     }
 
@@ -186,7 +270,7 @@ impl Settings {
             self.count = self.sh.store.lock().unwrap().count();
         }
         if p == Page::Snip {
-            self.sh.snips.lock().unwrap().reload_if_changed();
+            self.load_snips(cx);
         }
         cx.notify();
     }
@@ -848,72 +932,242 @@ impl Settings {
 
     fn page_snip(&mut self, t: &Theme, cx: &mut Context<Self>) -> Div {
         let sh = self.sh.clone();
-        let list = sh.snips.lock().unwrap().dto();
-        let body = match list {
-            Err(_) => p(t, sh.tr("snip.err")),
-            Ok(v) if v.is_empty() => p(t, strip_tags(&sh.tr("snip.empty"))),
-            Ok(v) => div().flex().flex_col().children(v.into_iter().enumerate().map(|(i, s)| {
-                div()
+        let max = snippets::MAX_SNIPPETS;
+        let file_btns = div()
+            .flex()
+            .flex_row()
+            .gap(px(8.))
+            .child(button("sopen", sh.tr("snip.open"), t).on_click(cx.listener(|this, _: &ClickEvent, _, _| {
+                win::open_text(&this.sh.snips.lock().unwrap().path)
+            })))
+            .child(button("sreload", sh.tr("snip.reload"), t).on_click(cx.listener(
+                |this, _: &ClickEvent, _, cx| this.load_snips(cx),
+            )));
+        let list = match &self.snips {
+            Err(e) => {
+                return div()
                     .flex()
-                    .flex_row()
-                    .gap(px(10.))
-                    .py(px(5.))
-                    .border_b_1()
+                    .flex_col()
+                    .gap(px(14.))
+                    .child(h1(sh.tr("snip.title")))
+                    .child(
+                        card(t)
+                            .child(div().text_color(rgb(0xe5484d)).child(sh.tr("snip.err")))
+                            .child(p(t, e.clone()))
+                            .child(file_btns),
+                    );
+            }
+            Ok(v) => v.clone(),
+        };
+        let n = list.len();
+        let sel = self.snip_idx;
+        let items = div().flex().flex_col().children(list.iter().enumerate().map(|(i, s)| {
+            let on = i == sel;
+            div()
+                .id(("snip", i))
+                .flex()
+                .flex_row()
+                .gap(px(8.))
+                .px(px(10.))
+                .py(px(6.))
+                .rounded(px(6.))
+                .cursor_pointer()
+                .when(on, |d| d.bg(rgb(t.sel)))
+                .when(!on, |d| d.hover(|d| d.bg(theme::alpha(t.fg, 0.05))))
+                .child(
+                    div()
+                        .w(px(12.))
+                        .flex_none()
+                        .text_size(px(11.))
+                        .text_color(rgb(t.sub))
+                        .child(if i < 10 { ((i + 1) % 10).to_string() } else { String::new() }),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .child(
+                            div()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .overflow_hidden()
+                                .whitespace_nowrap()
+                                .text_ellipsis()
+                                .child(if s.title.is_empty() { sh.tr("snip.untitled") } else { s.title.clone() }),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(11.))
+                                .text_color(rgb(t.sub))
+                                .overflow_hidden()
+                                .whitespace_nowrap()
+                                .text_ellipsis()
+                                .child(s.body.split_whitespace().collect::<Vec<_>>().join(" ")),
+                        ),
+                )
+                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.select_snip(i, cx)))
+        }));
+        let left = div()
+            .w(px(230.))
+            .flex_none()
+            .flex()
+            .flex_col()
+            .gap(px(8.))
+            .child(
+                div()
+                    .id("slist")
+                    .h(px(420.))
+                    .overflow_y_scroll()
+                    .rounded(px(8.))
+                    .border_1()
                     .border_color(rgb(t.line))
-                    .child(
-                        div()
-                            .w(px(16.))
-                            .flex_none()
-                            .text_color(rgb(t.sub))
-                            .child(if i < 10 { ((i + 1) % 10).to_string() } else { String::new() }),
+                    .p(px(4.))
+                    .when(n == 0, |d| d.child(div().p(px(12.)).child(p(t, strip_tags(&sh.tr("snip.empty"))))))
+                    .child(items),
+            )
+            .child(
+                div().flex().flex_row().items_center().gap(px(8.)).child(
+                    seg_btn("sadd", sh.tr("snip.add"), true, t)
+                        .when(n >= max, |d| d.opacity(0.4))
+                        .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                            let title = this.sh.tr("snip.new");
+                            this.change_snips(
+                                |l, _| {
+                                    (l.len() < max).then(|| {
+                                        l.push(SnipDto { title, body: String::new() });
+                                        l.len() - 1
+                                    })
+                                },
+                                cx,
+                            );
+                            window.focus(&this.snip_title.focus_handle(cx), cx);
+                        })),
+                ),
+            );
+        let field = |child: gpui::AnyElement| {
+            div().px(px(8.)).py(px(4.)).rounded(px(6.)).border_1().border_color(rgb(t.line)).child(child)
+        };
+        let vars = div()
+            .flex()
+            .flex_row()
+            .flex_wrap()
+            .items_center()
+            .gap(px(6.))
+            .text_size(px(12.))
+            .child(div().text_color(rgb(t.sub)).child(sh.tr("snip.vars")))
+            .children(["{date}", "{time}", "{datetime}", "{clipboard}"].map(|v| {
+                chip(ElementId::Name(format!("var-{v}").into()), v.to_string(), "", t).on_click(cx.listener(
+                    move |this, _: &ClickEvent, window, cx| {
+                        this.snip_body.update(cx, |b, cx| b.insert(v, window, cx));
+                    },
+                ))
+            }));
+        let bar = div()
+            .flex()
+            .flex_row()
+            .gap(px(8.))
+            .child(button("sup", sh.tr("snip.up"), t).on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                this.change_snips(
+                    |l, i| {
+                        (i > 0 && i < l.len()).then(|| {
+                            l.swap(i, i - 1);
+                            i - 1
+                        })
+                    },
+                    cx,
+                )
+            })))
+            .child(button("sdown", sh.tr("snip.down"), t).on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                this.change_snips(
+                    |l, i| {
+                        (i + 1 < l.len()).then(|| {
+                            l.swap(i, i + 1);
+                            i + 1
+                        })
+                    },
+                    cx,
+                )
+            })))
+            .child(button("sdup", sh.tr("snip.dup"), t).on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                let copy = this.sh.tr("snip.copy");
+                this.change_snips(
+                    |l, i| {
+                        let s = l.get(i).cloned().filter(|_| l.len() < max)?;
+                        l.insert(i + 1, SnipDto { title: format!("{} {copy}", s.title), body: s.body });
+                        Some(i + 1)
+                    },
+                    cx,
+                )
+            })))
+            .child(div().flex_1())
+            .child(
+                danger_button(
+                    "sdel",
+                    if self.snip_del_armed { sh.tr("snip.del_confirm") } else { sh.tr("snip.del") },
+                    self.snip_del_armed,
+                )
+                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                    if !this.snip_del_armed {
+                        this.snip_del_armed = true;
+                        cx.notify();
+                        return;
+                    }
+                    this.change_snips(
+                        |l, i| {
+                            (i < l.len()).then(|| {
+                                l.remove(i);
+                                i.min(l.len().saturating_sub(1))
+                            })
+                        },
+                        cx,
                     )
-                    .child(
-                        div()
-                            .w(px(200.))
-                            .flex_none()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .overflow_hidden()
-                            .whitespace_nowrap()
-                            .text_ellipsis()
-                            .child(if s.title.is_empty() { sh.tr("snip.untitled") } else { s.title }),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .overflow_hidden()
-                            .whitespace_nowrap()
-                            .text_ellipsis()
-                            .text_color(rgb(t.sub))
-                            .child(s.body.replace(['\r', '\n'], " ")),
-                    )
-            })),
+                })),
+            );
+        let editor = if n == 0 {
+            div().flex_1()
+        } else {
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap(px(8.))
+                .child(field(self.snip_title.clone().into_any_element()))
+                .child(
+                    div()
+                        .id("sbody")
+                        .h(px(300.))
+                        .overflow_y_scroll()
+                        .px(px(8.))
+                        .py(px(6.))
+                        .rounded(px(6.))
+                        .border_1()
+                        .border_color(rgb(t.line))
+                        .font_family("Cascadia Mono")
+                        .text_size(px(13.))
+                        .child(self.snip_body.clone()),
+                )
+                .child(vars)
+                .child(bar)
         };
         div()
             .flex()
             .flex_col()
             .gap(px(14.))
-            .child(h1(sh.tr("snip.title")))
             .child(
-                card(t)
-                    .child(p(t, "定型文の編集画面は次の段階で作ります。いまは snippets.toml をエディタで直し、「再読み込み」で反映します。".to_string()))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_row()
-                            .gap(px(8.))
-                            .child(button("sopen", sh.tr("snip.open"), t).on_click(cx.listener(
-                                |this, _: &ClickEvent, _, _| win::open_text(&this.sh.snips.lock().unwrap().path),
-                            )))
-                            .child(button("sreload", sh.tr("snip.reload"), t).on_click(cx.listener(
-                                |this, _: &ClickEvent, _, cx| {
-                                    this.sh.snips.lock().unwrap().reload_if_changed();
-                                    cx.notify();
-                                },
-                            ))),
-                    )
-                    .child(body),
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_end()
+                    .gap(px(10.))
+                    .child(h1(sh.tr("snip.title")))
+                    .child(p(t, format!("{n} / {max}")))
+                    .child(div().flex_1())
+                    .children(self.msg_el("snip", t)),
             )
+            .child(div().flex().flex_row().gap(px(14.)).child(left).child(editor))
+            .child(file_btns)
     }
 
     fn page_hist(&mut self, t: &Theme, cx: &mut Context<Self>) -> Div {

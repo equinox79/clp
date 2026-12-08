@@ -19,6 +19,7 @@ mod clip;
 mod config;
 mod popup;
 mod settings;
+mod text_area;
 mod text_input;
 mod theme;
 mod tray;
@@ -41,6 +42,7 @@ pub const WIN_W: f32 = 640.;
 pub const WIN_H: f32 = 440.;
 
 /// snippets.rs が使う（設定画面とのやりとり用の形）
+#[derive(Clone)]
 pub struct SnipDto {
     pub title: String,
     pub body: String,
@@ -216,6 +218,7 @@ fn start_monitor(sh: Arc<Shared>) {
 pub fn bind_all_keys(sh: &Shared, cx: &mut App) {
     cx.clear_key_bindings();
     text_input::bind_keys(cx);
+    text_area::bind_keys(cx);
     popup::bind_keys(&sh.cfg(), cx);
 }
 
