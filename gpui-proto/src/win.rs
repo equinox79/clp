@@ -126,6 +126,33 @@ pub fn foreground_app() -> String {
     }
 }
 
+/// ログイン時の自動起動（HKCU の Run）。本家 clp の登録（値の名前 "clp"）と別の名前にする
+const RUN_KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
+const RUN_NAME: &str = "clp-gpui";
+
+fn no_window(c: &mut std::process::Command) -> &mut std::process::Command {
+    use std::os::windows::process::CommandExt;
+    c.creation_flags(0x0800_0000)
+}
+
+pub fn autostart_enabled() -> bool {
+    no_window(std::process::Command::new("reg").args(["query", RUN_KEY, "/v", RUN_NAME]))
+        .output()
+        .map(|o| o.status.success())
+        .unwrap_or(false)
+}
+
+pub fn set_autostart(on: bool) {
+    let mut c = std::process::Command::new("reg");
+    if on {
+        let Ok(exe) = std::env::current_exe() else { return };
+        c.args(["add", RUN_KEY, "/v", RUN_NAME, "/t", "REG_SZ", "/d", &format!("\"{}\"", exe.display()), "/f"]);
+    } else {
+        c.args(["delete", RUN_KEY, "/v", RUN_NAME, "/f"]);
+    }
+    let _ = no_window(&mut c).status();
+}
+
 pub fn open_text(p: &std::path::Path) {
     let _ = std::process::Command::new("notepad.exe").arg(p).spawn();
 }

@@ -12,15 +12,19 @@ mod snippets;
 #[allow(dead_code)]
 #[path = "../../src-tauri/src/i18n.rs"]
 mod i18n;
+#[allow(dead_code)]
+#[path = "../../src-tauri/src/safety.rs"]
+mod safety;
 mod clip;
 mod config;
 mod popup;
 mod text_input;
 mod theme;
+mod tray;
 mod win;
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -44,6 +48,10 @@ pub struct Shared {
     pub snips: Mutex<Snippets>,
     /// 自分で書き戻したクリップボードの内容（再記録しないため）
     pub self_hash: AtomicU64,
+    /// 記録の一時停止（トレイから切り替え。再起動で解除）
+    pub paused: AtomicBool,
+    /// 安全フィルター（設定でオンのときだけ使う）
+    safe: safety::Safety,
     dict: serde_json::Map<String, serde_json::Value>,
 }
 
@@ -68,8 +76,11 @@ fn data_dir() -> PathBuf {
 
 /// まだ無いファイルだけ、本家のデータから複製する（本家のデータには書き込まない）
 fn copy_from_clp(src: &Path, dst: &Path) {
-    for f in ["history.db", "config.toml", "snippets.toml", "safety_words.txt"] {
-        if !dst.join(f).exists() {
+    for f in ["history.db", "config.toml", "snippets.toml", "safety_words.txt", "models/nsfw384.onnx"] {
+        if !dst.join(f).exists() && src.join(f).exists() {
+            if let Some(p) = dst.join(f).parent() {
+                let _ = std::fs::create_dir_all(p);
+            }
             let _ = std::fs::copy(src.join(f), dst.join(f));
         }
     }
@@ -92,7 +103,7 @@ pub fn log(s: &str) {
 }
 
 fn on_clipboard_changed(sh: &Shared) {
-    if win::clip_excluded() {
+    if sh.paused.load(Ordering::SeqCst) || win::clip_excluded() {
         return;
     }
     let src = win::foreground_app();
@@ -110,6 +121,9 @@ fn on_clipboard_changed(sh: &Shared) {
     if sh.self_hash.compare_exchange(h, 0, Ordering::SeqCst, Ordering::SeqCst).is_ok() {
         return; // 自分が書き戻したもの
     }
+    if sh.cfg.safety && sh.safe.text_flagged(&text) {
+        return;
+    }
     sh.store.lock().unwrap().insert(&text);
 }
 
@@ -124,6 +138,10 @@ fn capture_image(sh: &Shared) {
     }
     let hash = fnv_bytes(&rgba);
     if sh.self_hash.compare_exchange(hash, 0, Ordering::SeqCst, Ordering::SeqCst).is_ok() {
+        return;
+    }
+    // 不適切と判定、またはモデル未取得で判定できない画像は記録しない
+    if sh.cfg.safety && !matches!(sh.safe.image_verdict(w, h, &rgba), safety::Verdict::Ok) {
         return;
     }
     let Some(png) = clip::encode_png(w, h, &rgba) else { return };
@@ -159,21 +177,25 @@ fn main() {
     let hotkey_cfg = cfg.hotkey.clone();
     let glass = cfg.glass;
     let sh = Arc::new(Shared {
+        safe: safety::Safety::new(dir.clone()),
         dir,
         cfg,
         store: Mutex::new(store),
         snips: Mutex::new(snips),
         self_hash: AtomicU64::new(0),
+        paused: AtomicBool::new(false),
         dict,
     });
     start_monitor(sh.clone());
     let (tx, rx) = futures::channel::mpsc::unbounded();
+    let show_tx = tx.clone();
     let hotkey = win::start_hotkey(hotkey_cfg, tx);
 
     application().run(move |cx: &mut App| {
         text_input::bind_keys(cx);
         popup::bind_keys(&sh.cfg, cx);
         let bounds = Bounds::centered(None, size(px(640.), px(440.)), cx);
+        let sh_tray = sh.clone();
         let sh = sh.clone();
         log(&format!("startup {:.0}ms hotkey {hotkey}", startup.elapsed().as_secs_f64() * 1000.));
         let hotkey = hotkey.clone();
@@ -195,5 +217,6 @@ fn main() {
             },
         )
         .detach_and_log_err(cx);
+        tray::start(sh_tray.clone(), show_tx.clone(), cx);
     });
 }

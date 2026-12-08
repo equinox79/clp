@@ -485,6 +485,9 @@ impl Render for Popup {
             .border_b_1()
             .border_color(rgb(t.line))
             .child(self.input.clone())
+            .when(self.shared.paused.load(Ordering::SeqCst), |d| {
+                d.child(div().flex_none().text_size(px(11.)).text_color(rgb(t.accent)).child(self.shared.tr("paused")))
+            })
             .child(tabs);
 
         let empty_key = match self.mode {
