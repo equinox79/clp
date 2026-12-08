@@ -35,6 +35,10 @@ use config::Config;
 use snippets::Snippets;
 use store::{Store, fnv, fnv_bytes};
 
+/// 窓の大きさ（論理ピクセル）。本家の tauri.conf.json と同じ
+pub const WIN_W: f32 = 640.;
+pub const WIN_H: f32 = 440.;
+
 /// snippets.rs が使う（設定画面とのやりとり用の形）
 pub struct SnipDto {
     pub title: String,
@@ -194,7 +198,7 @@ fn main() {
     application().run(move |cx: &mut App| {
         text_input::bind_keys(cx);
         popup::bind_keys(&sh.cfg, cx);
-        let bounds = Bounds::centered(None, size(px(640.), px(440.)), cx);
+        let bounds = Bounds::centered(None, size(px(WIN_W), px(WIN_H)), cx);
         let sh_tray = sh.clone();
         let sh = sh.clone();
         log(&format!("startup {:.0}ms hotkey {hotkey}", startup.elapsed().as_secs_f64() * 1000.));
@@ -207,7 +211,9 @@ fn main() {
                 kind: WindowKind::PopUp,
                 show: false,
                 focus: false,
-                is_movable: false,
+                // 左上のつまみ（WindowControlArea::Drag）で動かせるように
+                is_movable: true,
+                is_resizable: false,
                 window_background: if glass { WindowBackgroundAppearance::Blurred } else { WindowBackgroundAppearance::Opaque },
                 ..Default::default()
             },

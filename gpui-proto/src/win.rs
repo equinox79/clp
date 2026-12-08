@@ -2,7 +2,7 @@
 use std::time::{Duration, Instant};
 
 use futures::channel::mpsc::UnboundedSender;
-use windows::Win32::Foundation::{HWND, POINT, RECT};
+use windows::Win32::Foundation::{HWND, POINT};
 use windows::Win32::Graphics::Gdi::{
     ClientToScreen, GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint,
 };
@@ -11,10 +11,11 @@ use windows::Win32::System::DataExchange::{
     GetClipboardSequenceNumber, IsClipboardFormatAvailable, RegisterClipboardFormatW,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
+use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 use windows::Win32::UI::WindowsAndMessaging::{
-    GUITHREADINFO, GetCursorPos, GetForegroundWindow, GetGUIThreadInfo, GetMessageW, GetWindowRect,
-    GetWindowThreadProcessId, MSG, SW_HIDE, SW_SHOW, SWP_NOSIZE, SWP_NOZORDER, SetForegroundWindow,
-    SetWindowPos, ShowWindow, WM_HOTKEY,
+    GUITHREADINFO, GetCursorPos, GetForegroundWindow, GetGUIThreadInfo, GetMessageW, GetWindowThreadProcessId,
+    MSG, SW_HIDE, SW_SHOW, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER, SetForegroundWindow, SetWindowPos,
+    ShowWindow, WM_HOTKEY,
 };
 use windows::core::w;
 
@@ -44,8 +45,10 @@ pub fn round_corners(hwnd: isize) {
 }
 
 /// 設定の表示位置（"center" / "mouse" / "caret"）に窓を置いて出す。
-/// 本家の place_window と同じ計算で、はみ出さないよう作業領域に収める
-pub fn show_at(hwnd: isize, position: &str) {
+/// 本家の place_window と同じ計算で、はみ出さないよう作業領域に収める。
+/// 大きさは (lw, lh)（論理ピクセル）を、出す先のモニターの拡大率で毎回設定し直す
+/// （モニターをまたぐと OS が大きさを変えてしまうため）
+pub fn show_at(hwnd: isize, position: &str, lw: f32, lh: f32) {
     unsafe {
         let mut cur = POINT::default();
         let _ = GetCursorPos(&mut cur);
@@ -57,10 +60,16 @@ pub fn show_at(hwnd: isize, position: &str) {
         let (ax, ay) = anchor.unwrap_or((cur.x, cur.y));
         let mon = MonitorFromPoint(POINT { x: ax, y: ay }, MONITOR_DEFAULTTONEAREST);
         let mut mi = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
-        let mut wr = RECT::default();
-        if GetMonitorInfoW(mon, &mut mi).as_bool() && GetWindowRect(h(hwnd), &mut wr).is_ok() {
+        if GetMonitorInfoW(mon, &mut mi).as_bool() {
             let m = mi.rcWork;
-            let (ww, wh) = (wr.right - wr.left, wr.bottom - wr.top);
+            // 先にそのモニターへ移してから（拡大率の変更をここで済ませる）、大きさを決める
+            let _ = SetWindowPos(h(hwnd), None, m.left, m.top, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+            let (mut dx, mut dy) = (96u32, 96u32);
+            if GetDpiForMonitor(mon, MDT_EFFECTIVE_DPI, &mut dx, &mut dy).is_err() {
+                dx = 96;
+            }
+            let k = dx as f32 / 96.0;
+            let (ww, wh) = ((lw * k).round() as i32, (lh * k).round() as i32);
             let (mw, mh) = (m.right - m.left, m.bottom - m.top);
             let (x, y) = match anchor {
                 Some(_) => (ax, ay + if position == "caret" { 6 } else { 12 }),
@@ -68,7 +77,7 @@ pub fn show_at(hwnd: isize, position: &str) {
             };
             let x = x.clamp(m.left, (m.right - ww).max(m.left));
             let y = y.clamp(m.top, (m.bottom - wh).max(m.top));
-            let _ = SetWindowPos(h(hwnd), None, x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER);
+            let _ = SetWindowPos(h(hwnd), None, x, y, ww, wh, SWP_NOZORDER | SWP_NOACTIVATE);
         }
         let _ = ShowWindow(h(hwnd), SW_SHOW);
         let _ = SetForegroundWindow(h(hwnd));

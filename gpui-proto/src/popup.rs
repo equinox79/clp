@@ -231,7 +231,7 @@ impl Popup {
         self.mode = Mode::History;
         self.input.update(cx, |i, cx| i.set_text("", cx)); // Changed → refresh
         self.refresh(cx);
-        win::show_at(self.hwnd, &self.shared.cfg.position);
+        win::show_at(self.hwnd, &self.shared.cfg.position, crate::WIN_W, crate::WIN_H);
         window.focus(&self.input.focus_handle(cx), cx);
         window.refresh();
         cx.notify();
@@ -475,15 +475,33 @@ impl Render for Popup {
             .child(tab("t-history", "tab.history", Mode::History, cx))
             .child(tab("t-images", "tab.images", Mode::Images, cx))
             .child(tab("t-snippets", "tab.snippets", Mode::Snippets, cx));
+        // 窓を動かすつまみ（2 列 x 3 段の点）。OS にはタイトルバーとして見せる
+        let dot = || div().size(px(3.)).rounded_full().bg(gpui::Rgba::from(rgb(t.sub)).opacity(0.6));
+        let col = || div().flex().flex_col().gap(px(3.)).child(dot()).child(dot()).child(dot());
+        let grip = div()
+            .id("grip")
+            .flex_none()
+            .flex()
+            .flex_row()
+            .gap(px(3.))
+            .px(px(4.))
+            .py(px(4.))
+            .rounded(px(4.))
+            .hover(|d| d.bg(gpui::Rgba::from(rgb(t.sub)).opacity(0.15)))
+            .window_control_area(gpui::WindowControlArea::Drag)
+            .child(col())
+            .child(col());
         let head = div()
             .flex()
             .flex_row()
             .items_center()
-            .gap(px(10.))
-            .px(px(12.))
+            .gap(px(8.))
+            .pl(px(6.))
+            .pr(px(12.))
             .py(px(8.))
             .border_b_1()
             .border_color(rgb(t.line))
+            .child(grip)
             .child(self.input.clone())
             .when(self.shared.paused.load(Ordering::SeqCst), |d| {
                 d.child(div().flex_none().text_size(px(11.)).text_color(rgb(t.accent)).child(self.shared.tr("paused")))
