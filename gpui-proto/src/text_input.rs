@@ -9,7 +9,7 @@ use gpui::{
     EntityInputHandler, EventEmitter, FocusHandle, Focusable, GlobalElementId, KeyBinding, LayoutId,
     MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, Point,
     ShapedLine, SharedString, Style, TextRun, UTF16Selection, UnderlineStyle, Window, actions, div,
-    fill, hsla, point, prelude::*, px, relative, rgb, rgba, size,
+    fill, point, prelude::*, px, relative, rgb, rgba, size,
 };
 use unicode_segmentation::*;
 
@@ -39,9 +39,11 @@ pub fn bind_keys(cx: &mut App) {
         };
     }
     let ctx = Some("TextInput");
+    // 空のときの Delete / Backspace と Enter は、窓側の操作（削除・貼り付け）に回す
+    let nonempty = Some("TextInput && !empty");
     cx.bind_keys([
-        KeyBinding::new("backspace", Backspace, ctx),
-        KeyBinding::new("delete", Delete, ctx),
+        KeyBinding::new("backspace", Backspace, nonempty),
+        KeyBinding::new("delete", Delete, nonempty),
         KeyBinding::new("left", Left, ctx),
         KeyBinding::new("right", Right, ctx),
         KeyBinding::new("shift-left", SelectLeft, ctx),
@@ -52,7 +54,6 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new(m!("x"), Cut, ctx),
         KeyBinding::new("home", Home, ctx),
         KeyBinding::new("end", End, ctx),
-        KeyBinding::new("enter", Enter, ctx),
     ]);
 }
 
@@ -516,7 +517,7 @@ impl Element for TextElement {
         let style = window.text_style();
 
         let (display_text, text_color) = if content.is_empty() {
-            (input.placeholder.clone(), hsla(0., 0., 1., 0.3))
+            (input.placeholder.clone(), style.color.opacity(0.45))
         } else {
             (content, style.color)
         };
@@ -643,10 +644,15 @@ impl Element for TextElement {
 impl Render for TextInput {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let focused = self.focus_handle.is_focused(window);
+        let mut kc = gpui::KeyContext::default();
+        kc.add("TextInput");
+        if self.content.is_empty() {
+            kc.add("empty");
+        }
         div()
             .flex()
             .flex_1()
-            .key_context("TextInput")
+            .key_context(kc)
             .track_focus(&self.focus_handle(cx))
             .cursor(CursorStyle::IBeam)
             .on_action(cx.listener(Self::backspace))
@@ -670,7 +676,6 @@ impl Render for TextInput {
             .items_center()
             .overflow_hidden()
             .text_size(px(16.))
-            .text_color(rgb(0xe6e6e6))
             .when(!focused, |d| d.opacity(0.8))
             .child(TextElement { input: cx.entity() })
     }

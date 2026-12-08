@@ -17,14 +17,19 @@ raw-window-handle = "0.6"
 unicode-segmentation = "1"
 chrono = "0.4"
 arboard = "3.7"
-# store.rs（src-tauri から流用）が使うもの
+png = "0.17"
+image = { version = "0.25.10", default-features = false }
+# src-tauri から流用する store.rs / snippets.rs / i18n.rs が使うもの
 rusqlite = { version = "0.43.0", features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "1.2.1"
+sys-locale = "0.3"
 unicode-normalization = "0.1.26"
 base64 = "0.22"
 
 [target.'cfg(windows)'.dependencies]
-windows = { version = "0.62.2", features = ["Win32_Foundation", "Win32_System_DataExchange", "Win32_UI_WindowsAndMessaging", "Win32_UI_Input_KeyboardAndMouse", "Win32_Graphics_Dwm", "Win32_System_Threading"] }
+windows = { version = "0.62.2", features = ["Win32_Foundation", "Win32_System_DataExchange", "Win32_UI_WindowsAndMessaging", "Win32_UI_Input_KeyboardAndMouse", "Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_System_Threading"] }
 
 [profile.release]
 debug = false

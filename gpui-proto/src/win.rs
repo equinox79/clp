@@ -2,15 +2,19 @@
 use std::time::{Duration, Instant};
 
 use futures::channel::mpsc::UnboundedSender;
-use windows::Win32::Foundation::HWND;
+use windows::Win32::Foundation::{HWND, POINT, RECT};
+use windows::Win32::Graphics::Gdi::{
+    ClientToScreen, GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint,
+};
 use windows::Win32::Graphics::Dwm::{DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND, DwmSetWindowAttribute};
 use windows::Win32::System::DataExchange::{
     GetClipboardSequenceNumber, IsClipboardFormatAvailable, RegisterClipboardFormatW,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetCursorPos, GetForegroundWindow, GetMessageW, SW_HIDE, SW_SHOW, SWP_NOSIZE, SWP_NOZORDER,
-    SetForegroundWindow, SetWindowPos, ShowWindow, MSG, WM_HOTKEY,
+    GUITHREADINFO, GetCursorPos, GetForegroundWindow, GetGUIThreadInfo, GetMessageW, GetWindowRect,
+    GetWindowThreadProcessId, MSG, SW_HIDE, SW_SHOW, SWP_NOSIZE, SWP_NOZORDER, SetForegroundWindow,
+    SetWindowPos, ShowWindow, WM_HOTKEY,
 };
 use windows::core::w;
 
@@ -39,16 +43,91 @@ pub fn round_corners(hwnd: isize) {
     }
 }
 
-/// マウスのある位置の少し上に、窓の左上を置く（画面外にはみ出す分は OS に任せる）
-pub fn show_near_mouse(hwnd: isize, w: i32) {
+/// 設定の表示位置（"center" / "mouse" / "caret"）に窓を置いて出す。
+/// 本家の place_window と同じ計算で、はみ出さないよう作業領域に収める
+pub fn show_at(hwnd: isize, position: &str) {
     unsafe {
-        let mut p = Default::default();
-        if GetCursorPos(&mut p).is_ok() {
-            let _ = SetWindowPos(h(hwnd), None, p.x - w / 2, p.y - 40, 0, 0, SWP_NOSIZE | SWP_NOZORDER);
+        let mut cur = POINT::default();
+        let _ = GetCursorPos(&mut cur);
+        let anchor = match position {
+            "caret" => Some(caret_pos().unwrap_or((cur.x, cur.y))),
+            "mouse" => Some((cur.x, cur.y)),
+            _ => None,
+        };
+        let (ax, ay) = anchor.unwrap_or((cur.x, cur.y));
+        let mon = MonitorFromPoint(POINT { x: ax, y: ay }, MONITOR_DEFAULTTONEAREST);
+        let mut mi = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
+        let mut wr = RECT::default();
+        if GetMonitorInfoW(mon, &mut mi).as_bool() && GetWindowRect(h(hwnd), &mut wr).is_ok() {
+            let m = mi.rcWork;
+            let (ww, wh) = (wr.right - wr.left, wr.bottom - wr.top);
+            let (mw, mh) = (m.right - m.left, m.bottom - m.top);
+            let (x, y) = match anchor {
+                Some(_) => (ax, ay + if position == "caret" { 6 } else { 12 }),
+                None => (m.left + (mw - ww) / 2, m.top + (mh - wh) / 4),
+            };
+            let x = x.clamp(m.left, (m.right - ww).max(m.left));
+            let y = y.clamp(m.top, (m.bottom - wh).max(m.top));
+            let _ = SetWindowPos(h(hwnd), None, x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER);
         }
         let _ = ShowWindow(h(hwnd), SW_SHOW);
         let _ = SetForegroundWindow(h(hwnd));
     }
+}
+
+/// 前面アプリの入力カーソル（キャレット）の画面座標（x, 下端y）。取れないアプリでは None
+fn caret_pos() -> Option<(i32, i32)> {
+    unsafe {
+        let fg = GetForegroundWindow();
+        if fg.0.is_null() {
+            return None;
+        }
+        let tid = GetWindowThreadProcessId(fg, None);
+        let mut gi = GUITHREADINFO { cbSize: std::mem::size_of::<GUITHREADINFO>() as u32, ..Default::default() };
+        GetGUIThreadInfo(tid, &mut gi).ok()?;
+        if gi.hwndCaret.0.is_null() {
+            return None;
+        }
+        let r = gi.rcCaret;
+        if r.right == 0 && r.bottom == 0 && r.left == 0 && r.top == 0 {
+            return None;
+        }
+        let mut p = POINT { x: r.left, y: r.bottom };
+        if !ClientToScreen(gi.hwndCaret, &mut p).as_bool() {
+            return None;
+        }
+        Some((p.x, p.y))
+    }
+}
+
+/// 前面アプリの実行ファイル名（小文字）。除外するアプリの判定用
+pub fn foreground_app() -> String {
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::Threading::{
+        OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
+    };
+    use windows::core::PWSTR;
+    unsafe {
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(GetForegroundWindow(), Some(&mut pid));
+        if pid == 0 {
+            return String::new();
+        }
+        let Ok(hp) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else { return String::new() };
+        let mut buf = [0u16; 520];
+        let mut len = buf.len() as u32;
+        let ok = QueryFullProcessImageNameW(hp, PROCESS_NAME_WIN32, PWSTR(buf.as_mut_ptr()), &mut len).is_ok();
+        let _ = CloseHandle(hp);
+        if !ok {
+            return String::new();
+        }
+        let path = String::from_utf16_lossy(&buf[..len as usize]);
+        path.rsplit(['\\', '/']).next().unwrap_or("").to_lowercase()
+    }
+}
+
+pub fn open_text(p: &std::path::Path) {
+    let _ = std::process::Command::new("notepad.exe").arg(p).spawn();
 }
 
 pub fn hide(hwnd: isize) {
@@ -124,18 +203,41 @@ pub fn send_paste() {
     }
 }
 
+/// "Ctrl+Alt+V" → RegisterHotKey の (修飾キー, 仮想キー)
+fn parse_hotkey(s: &str) -> Option<(HOT_KEY_MODIFIERS, u32)> {
+    let parts: Vec<&str> = s.split('+').collect();
+    let (key, mods) = parts.split_last()?;
+    let mut m = MOD_NOREPEAT;
+    for x in mods {
+        m |= match *x {
+            "Ctrl" => MOD_CONTROL,
+            "Alt" => MOD_ALT,
+            "Shift" => MOD_SHIFT,
+            "Super" => MOD_WIN,
+            _ => return None,
+        };
+    }
+    let vk = match *key {
+        k if k.len() == 1 && k.chars().all(|c| c.is_ascii_alphanumeric()) => k.to_ascii_uppercase().as_bytes()[0] as u32,
+        "Space" => VK_SPACE.0 as u32,
+        k if k.starts_with('F') => VK_F1.0 as u32 + k[1..].parse::<u32>().ok().filter(|n| (1..=12).contains(n))? - 1,
+        _ => return None,
+    };
+    Some((m, vk))
+}
+
 /// 専用スレッドでグローバルホットキーを登録し、押されたら (時刻, 直前の前面窓) を送る。
-/// Ctrl+Alt+V が使用中（本家 clp が起動中など）なら Ctrl+Alt+B にする。戻り値は使ったキーの表示名
-pub fn start_hotkey(tx: UnboundedSender<(Instant, isize)>) -> &'static str {
+/// 設定のキーが使用中（本家 clp が起動中など）なら Ctrl+Alt+B にする。戻り値は使ったキーの表示名
+pub fn start_hotkey(combo: String, tx: UnboundedSender<(Instant, isize)>) -> String {
     let (ready_tx, ready_rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || unsafe {
-        let mods = MOD_CONTROL | MOD_ALT | MOD_NOREPEAT;
-        let name = if RegisterHotKey(None, 1, mods, 'V' as u32).is_ok() {
-            "Ctrl+Alt+V"
-        } else if RegisterHotKey(None, 1, mods, 'B' as u32).is_ok() {
-            "Ctrl+Alt+B"
+        let (mods, vk) = parse_hotkey(&combo).unwrap_or((MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, 'V' as u32));
+        let name = if RegisterHotKey(None, 1, mods, vk).is_ok() {
+            combo
+        } else if RegisterHotKey(None, 1, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, 'B' as u32).is_ok() {
+            "Ctrl+Alt+B".into()
         } else {
-            "（登録失敗）"
+            "（登録失敗）".into()
         };
         let _ = ready_tx.send(name);
         let mut msg = MSG::default();
@@ -145,5 +247,5 @@ pub fn start_hotkey(tx: UnboundedSender<(Instant, isize)>) -> &'static str {
             }
         }
     });
-    ready_rx.recv().unwrap_or("（登録失敗）")
+    ready_rx.recv().unwrap_or_else(|_| "（登録失敗）".into())
 }
