@@ -753,6 +753,14 @@ fn set_effects(app: AppHandle, shadow: bool, glass: bool, glass_transparency: us
     let _ = app.emit("effects", Effects { shadow, glass, glass_transparency: tr });
 }
 
+/// 呼び出す窓の縁（Windows 11 の DWM の枠と上端）をテーマの枠線の色にそろえる
+#[tauri::command]
+fn set_frame_color(app: AppHandle, rgb: [u8; 3]) {
+    if let Some(w) = app.get_webview_window("main") {
+        platform::set_frame_color(&w, rgb);
+    }
+}
+
 #[tauri::command]
 fn set_check_updates(app: AppHandle, enabled: bool) {
     let st = app.state::<AppState>();
@@ -1298,6 +1306,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             search,
+            set_frame_color,
             get_dict,
             list_langs,
             set_language,

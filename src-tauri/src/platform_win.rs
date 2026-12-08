@@ -54,7 +54,34 @@ pub fn open_text(p: &Path) {
 
 /// macOS 用のウィンドウ設定フック（Windows では何もしない）
 pub fn setup_window(_w: &tauri::WebviewWindow) {}
-pub fn refresh_shadow(_w: &tauri::WebviewWindow) {}
+/// 窓の縁の色（COLORREF = 0x00BBGGRR）。未設定は u32::MAX
+static FRAME_COLOR: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(u32::MAX);
+
+/// 影を付けると、Windows 11 では DWM が窓の周りに 1px の枠を描き、上端には 1px のタイトルバー領域が残る。
+/// どちらも既定ではアクセントカラーで塗られるので、テーマの枠線の色にそろえる。
+/// Windows 10 では属性が無く失敗するが、無視してよい
+pub fn refresh_shadow(w: &tauri::WebviewWindow) {
+    use windows::Win32::Graphics::Dwm::{
+        DwmSetWindowAttribute, DWMWA_BORDER_COLOR, DWMWA_CAPTION_COLOR, DWMWA_COLOR_NONE,
+    };
+    let Ok(hwnd) = w.hwnd() else { return };
+    let c = FRAME_COLOR.load(std::sync::atomic::Ordering::SeqCst);
+    let set = |attr, v: u32| unsafe {
+        let _ = DwmSetWindowAttribute(hwnd, attr, &v as *const u32 as *const _, std::mem::size_of::<u32>() as u32);
+    };
+    if c == u32::MAX {
+        set(DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE);
+    } else {
+        set(DWMWA_BORDER_COLOR, c);
+        set(DWMWA_CAPTION_COLOR, c);
+    }
+}
+
+pub fn set_frame_color(w: &tauri::WebviewWindow, rgb: [u8; 3]) {
+    let c = rgb[0] as u32 | (rgb[1] as u32) << 8 | (rgb[2] as u32) << 16;
+    FRAME_COLOR.store(c, std::sync::atomic::Ordering::SeqCst);
+    refresh_shadow(w);
+}
 pub fn activate_self() {}
 pub fn ensure_permissions() {}
 

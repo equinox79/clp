@@ -84,6 +84,9 @@ pub fn setup_window(w: &tauri::WebviewWindow) {
     }
 }
 
+/// Windows 用（窓の縁の色）。macOS では何もしない
+pub fn set_frame_color(_w: &tauri::WebviewWindow, _rgb: [u8; 3]) {}
+
 /// 透明な窓の影は内容の形から作られるため、表示や効果の切り替え後に作り直す
 pub fn refresh_shadow(w: &tauri::WebviewWindow) {
     if let Ok(ptr) = w.ns_window() {

@@ -184,8 +184,20 @@ I18N_READY.then(() => invoke('get_keys').then(applyKeys));
 listen('keys', (e) => applyKeys(e.payload));
 listen('lang', () => location.reload());
 const setFont = (px) => document.documentElement.style.setProperty('--fs', px + 'px');
-invoke('get_settings').then((s) => { applyTheme(s.theme); setFont(s.font_size); setEffects(s); });
-listen('theme', (e) => applyTheme(e.payload));
+/* Windows 11 で影を付けると、窓の縁と上端 1px を OS が描く（既定はアクセントカラー）。テーマの枠線の色を渡してそろえる */
+const syncFrame = () => {
+  if (IS_MAC) return;
+  const p = document.createElement('i');
+  p.style.color = 'var(--line)';
+  document.body.appendChild(p);
+  const m = getComputedStyle(p).color.match(/[\d.]+/g);
+  p.remove();
+  if (m) invoke('set_frame_color', { rgb: m.slice(0, 3).map((x) => Math.round(+x)) });
+};
+const setTheme = (id) => { applyTheme(id); syncFrame(); };
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change', syncFrame);
+invoke('get_settings').then((s) => { setTheme(s.theme); setFont(s.font_size); setEffects(s); });
+listen('theme', (e) => setTheme(e.payload));
 listen('ui', (e) => setFont(e.payload));
 const setEffects = (fx) => {
   const c = document.documentElement.classList;
