@@ -10,7 +10,7 @@
 
 ## ビルド
 
-### Windows（GPUI 版）
+### Windows
 
 必要なもの: Rust（MSVC ツールチェーン。版は `gpui-proto/rust-toolchain.toml` で固定）、Visual Studio Build Tools（C++）。
 
@@ -29,25 +29,28 @@ cargo build --release
 makensis /DVERSION=0.2.0 /DEXE=gpui-proto\target\release\clp.exe /DOUT=clp_0.2.0_x64-setup.exe gpui-proto\installer\clp.nsi
 ```
 
-### macOS（Tauri 版）
+### macOS
+
+必要なもの: Xcode コマンドラインツール（`xcode-select --install`）、[rustup](https://rustup.rs/)（版は `gpui-proto/rust-toolchain.toml` で固定。Homebrew の Rust は版が合わないことがあります）。フル Xcode は不要です（Metal のシェーダーは実行時にコンパイルします）。
 
 ```sh
-xcode-select --install          # Xcode コマンドラインツール
-npm install
-npx tauri build                 # src-tauri/target/release/bundle/ に .app と .dmg
+cd gpui-proto
+cargo run --release                     # そのまま動かす
+installer/macos.sh                      # target/dist/ に .dmg とアプリ内の更新用 .app.tar.gz
 ```
 
-- ビルドでエラーが出る場合は、`objc2` / `core-graphics` クレートのバージョン差による API 違いが原因の可能性があります。
-- 再ビルドするとアクセシビリティの許可が外れることがあります。
-- 配布する場合は Apple Developer への登録（年 $99）、署名、公証が必要です。自分用なら不要で、初回は右クリック →「開く」で起動します。
-- 透過ウィンドウのために macOS のプライベート API（`macOSPrivateApi`）を使っているため、Mac App Store には出せません。
+データは `~/Library/Application Support/clp` を使います。インストール済みの clp と並べて動かすときは `cargo run --release --features side-by-side` を使います（データは `~/Library/Application Support/clp-gpui`、呼び出しは `⌃⌥B`）。
+
+- 貼り付けにはアクセシビリティの許可が要ります。起動時に許可が無ければ、システム設定のその画面を開きます。再ビルドすると許可が外れることがあるので、そのときは一度削除して許可し直してください。
+- `.app` の Bundle ID（`local.clp.app`）と更新ファイルの形は Tauri 版と同じなので、Tauri 版からアプリ内アップデートでそのまま移れます。
+- 署名はアドホックだけです。配布する場合は Apple Developer への登録（年 $99）、署名、公証が必要です。自分用なら不要で、初回は右クリック →「開く」で起動します。
 
 ## 構成
 
-Windows 版は Rust + GPUI、macOS 版は Tauri v2 + Rust + 素の HTML/JS です。履歴・定型文・言語・安全フィルターの Rust コード（`src-tauri/src/` の `store.rs` など）は、GPUI 版からも `#[path]` でそのまま使っています。履歴は SQLite に保存し、検索は全件をメモリ上で行います。データの形式は両方で同じです。
+Windows 版・macOS 版とも Rust + GPUI です。履歴・定型文・言語・安全フィルターの Rust コード（`src-tauri/src/` の `store.rs` など）は、Tauri 版（v0.1.x）のものを `#[path]` でそのまま使っています。履歴は SQLite に保存し、検索は全件をメモリ上で行います。データの形式は両方で同じです。
 
 ```
-gpui-proto/src/       Windows 版（GPUI）
+gpui-proto/src/       アプリ本体（GPUI。Windows / macOS 共通）
   main.rs         起動、クリップボード監視、画像の取り込み、共有状態
   popup.rs        呼び出す窓
   settings.rs     設定画面
@@ -56,15 +59,17 @@ gpui-proto/src/       Windows 版（GPUI）
   tray.rs         トレイ
   updater.rs      アプリ内アップデート（latest.json と署名の確認）
   win.rs          Windows 依存部分（ホットキー、窓の位置、キー送信、自動起動）
+  mac.rs          macOS 依存部分（同じ関数群。NSPasteboard、NSWorkspace、CGEvent、LaunchAgent）
   config.rs, theme.rs, clip.rs  設定・配色・クリップボード
-gpui-proto/installer/ NSIS インストーラー（Tauri 版と同じ場所・同じアンインストール情報に入れる）
-src/                  macOS 版のフロントエンド（素の HTML/JS、ビルド工程なし）
+gpui-proto/installer/ clp.nsi: Windows の NSIS インストーラー（Tauri 版と同じ場所・同じアンインストール情報に入れる）
+                      macos.sh: macOS の .app / .dmg / 更新用 .app.tar.gz を作る
+src/                  Tauri 版（v0.1.x）のフロントエンド。いまは配布していない（素の HTML/JS、ビルド工程なし）
   index.html, main.js   呼び出す窓
   settings.html         設定画面
   style.css, themes.js  見た目・テーマ
   i18n.js, locales/     表示言語（8言語の JSON）
   platform.js           OS ごとのキー表記
-src-tauri/src/
+src-tauri/src/        Tauri 版（v0.1.x）。store.rs などは GPUI 版からも使う
   lib.rs          コマンド、トレイ、ホットキー、クリップボード監視、画像の取り込み
   store.rs        履歴ストア（SQLite + メモリ検索、画像）
   snippets.rs     定型文の読み書き・変数展開
@@ -92,7 +97,7 @@ cargo test --release --manifest-path gpui-proto/Cargo.toml
 
 ## リリース手順
 
-`v` で始まるタグを push すると、GitHub Actions（[`.github/workflows/build.yml`](../../.github/workflows/build.yml)）が Windows 版（GPUI、NSIS インストーラー）と macOS 版（Tauri）をビルドし、Releases に自動で載せます。
+`v` で始まるタグを push すると、GitHub Actions（[`.github/workflows/build.yml`](../../.github/workflows/build.yml)）が Windows 版（NSIS インストーラー）と macOS 版（.dmg と更新用の .app.tar.gz）をビルドし、Releases に自動で載せます。
 最後に、両方の署名をまとめたアプリ内アップデート用の `latest.json` を作ります。署名の鍵は両方で同じです。
 
 ### 初回だけ必要な設定（アップデート署名鍵）
@@ -109,7 +114,7 @@ cargo test --release --manifest-path gpui-proto/Cargo.toml
 
 ### 版を出す
 
-1. `gpui-proto/Cargo.toml`、`src-tauri/tauri.conf.json`、`src-tauri/Cargo.toml` の `version` をそろえて上げる（タグと合わないと CI が止まります）
+1. `gpui-proto/Cargo.toml` の `version` を上げる（タグと合わないと CI が止まります）
 2. コミットして push する
 3. タグを打って push する
 

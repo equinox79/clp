@@ -7,9 +7,9 @@ on:
   pull_request:
   workflow_dispatch:
 
-# Windows は GPUI 版（gpui-proto/）、macOS はしばらく Tauri 版（src-tauri/）を配る。
+# Windows・macOS とも GPUI 版（gpui-proto/）を配る。
 # v* タグのときは GitHub Releases に成果物を載せ、最後に両方をまとめた latest.json（アプリ内の更新用）を作る。
-# 更新の署名は両方とも同じ鍵（TAURI_SIGNING_PRIVATE_KEY）なので、Tauri 版の利用者もそのまま GPUI 版へ更新できる。
+# 更新の署名・更新ファイルの形は Tauri 版と同じ（鍵は TAURI_SIGNING_PRIVATE_KEY）なので、Tauri 版の利用者もそのまま GPUI 版へ更新できる。
 
 jobs:
   release:
@@ -23,7 +23,6 @@ jobs:
         run: |
           v="${GITHUB_REF_NAME#v}"
           grep -q "^version = \"$v\"" gpui-proto/Cargo.toml || { echo "gpui-proto/Cargo.toml の version が $v ではありません"; exit 1; }
-          grep -q "\"version\": \"$v\"" src-tauri/tauri.conf.json || { echo "src-tauri/tauri.conf.json の version が $v ではありません"; exit 1; }
       - name: Create release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -112,38 +111,52 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.100.0"
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: gpui-proto
+
+      - name: Test
+        working-directory: gpui-proto
+        run: cargo test --release
+
+      - name: Bundle (.app / .app.tar.gz / .dmg)
+        run: |
+          v=$(grep -m1 '^version = ' gpui-proto/Cargo.toml | sed 's/version = "\(.*\)"/\1/')
+          echo "VERSION=$v" >> "$GITHUB_ENV"
+          gpui-proto/installer/macos.sh "$PWD/dist"
+
       - uses: actions/setup-node@v4
+        if: startsWith(github.ref, 'refs/tags/v')
         with:
           node-version: 22
           cache: npm
 
-      - uses: dtolnay/rust-toolchain@stable
-
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: src-tauri
-
-      - run: npm ci
-
-      - name: Build (and upload on tag)
-        uses: tauri-apps/tauri-action@v0
+      - name: Sign for the updater
+        if: startsWith(github.ref, 'refs/tags/v')
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-        with:
-          tagName: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || '' }}
-          releaseName: clp ${{ github.ref_name }}
-          releaseDraft: false
-          prerelease: false
-          # latest.json は最後の updater-json ジョブで Windows とまとめて作る
-          includeUpdaterJson: false
-          args: --bundles app,dmg
+        run: |
+          npm ci
+          npx tauri signer sign dist/clp_aarch64.app.tar.gz
+          test -s dist/clp_aarch64.app.tar.gz.sig
+
+      - name: Upload to release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release upload "$GITHUB_REF_NAME" \
+            "dist/clp_${VERSION}_aarch64.dmg" dist/clp_aarch64.app.tar.gz dist/clp_aarch64.app.tar.gz.sig --clobber
 
       - uses: actions/upload-artifact@v4
         with:
           name: clp-macos-arm64
-          path: src-tauri/target/release/bundle/dmg/*.dmg
+          path: dist/*.dmg
 
   updater-json:
     needs: [windows, macos]

@@ -200,8 +200,31 @@ pub fn plain_ok(key: &str) -> bool {
         || (key.starts_with('F') && key[1..].parse::<u8>().is_ok_and(|n| (1..=12).contains(&n)))
 }
 
-/// 保存形式 → 表示用（Windows: "Ctrl+J" / "↓" / "Esc"）
+/// 保存形式 → 表示用（Windows: "Ctrl+J" / "↓" / "Esc"、macOS: "⌃J" / "↓" / "Esc"。src/platform.js と同じ表記）
 pub fn label(combo: &str) -> String {
+    if cfg!(target_os = "macos") {
+        return combo
+            .split('+')
+            .map(|p| match p {
+                "Ctrl" => "⌃",
+                "Alt" => "⌥",
+                "Shift" => "⇧",
+                "Super" => "⌘",
+                "ArrowUp" => "↑",
+                "ArrowDown" => "↓",
+                "ArrowLeft" => "←",
+                "ArrowRight" => "→",
+                "Enter" => "↩",
+                "Tab" => "⇥",
+                "Backspace" => "⌫",
+                "Delete" => "⌦",
+                "Escape" => "Esc",
+                "PageUp" => "PgUp",
+                "PageDown" => "PgDn",
+                x => x,
+            })
+            .collect();
+    }
     combo
         .split('+')
         .map(|p| match p {
@@ -219,6 +242,16 @@ pub fn label(combo: &str) -> String {
         .join("+")
 }
 
+/// 修飾キーの総称（メッセージ用。src/platform.js の modsHelp と同じ）。no_shift なら Shift を除く
+pub fn mods_help(no_shift: bool) -> &'static str {
+    match (cfg!(target_os = "macos"), no_shift) {
+        (true, true) => "⌃ / ⌥ / ⌘",
+        (true, false) => "⌃ / ⌥ / ⇧ / ⌘",
+        (false, true) => "Ctrl / Alt",
+        (false, false) => "Ctrl / Alt / Shift",
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -230,7 +263,12 @@ mod tests {
         assert_eq!(to_keystroke("Shift+Enter").as_deref(), Some("shift-enter"));
         assert_eq!(to_keystroke("F5").as_deref(), Some("f5"));
         assert_eq!(to_keystroke("Ctrl+Bogus"), None);
-        assert_eq!(label("Ctrl+ArrowDown"), "Ctrl+↓");
+        if cfg!(target_os = "macos") {
+            assert_eq!(label("Ctrl+ArrowDown"), "⌃↓");
+            assert_eq!(label("Ctrl+Alt+Shift+Super+V"), "⌃⌥⇧⌘V");
+        } else {
+            assert_eq!(label("Ctrl+ArrowDown"), "Ctrl+↓");
+        }
         assert_eq!(from_gpui_key("down").as_deref(), Some("ArrowDown"));
         assert_eq!(from_gpui_key("k").as_deref(), Some("K"));
         assert_eq!(from_gpui_key("f5").as_deref(), Some("F5"));

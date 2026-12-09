@@ -31,7 +31,7 @@
 - **見えない文字が見える** — プレビューで改行・タブ・行末の空白・全角空白などを記号で表示。
 - **残したくないものは残さない** — 除外するアプリ、記録の一時停止、パスワードマネージャーのコピー除外、任意の[安全フィルター](guide/ja/settings.md#安全フィルター)。
 - **好みに合わせて** — テーマ（ライト7種・ダーク3種）、すりガラス、キー割り当ての変更、8言語（追加も可能）。
-- **軽くて、手元だけで完結** — Windows 版は Rust + [GPUI](https://www.gpui.rs/)（GPU で描く UI）で、WebView を使いません。履歴は端末内の SQLite に保存し、外部へは送りません。アプリ内アップデートに対応。
+- **軽くて、手元だけで完結** — Rust + [GPUI](https://www.gpui.rs/)（GPU で描く UI）で、WebView を使いません（Windows / macOS とも）。履歴は端末内の SQLite に保存し、外部へは送りません。アプリ内アップデートに対応。
 
 実際の動きは[紹介ページのデモ](https://equinox79.github.io/clp/)でブラウザから試せます。
 
@@ -67,7 +67,7 @@
 
 ## 開発に参加する
 
-Windows 版は Rust + GPUI（`gpui-proto/`）、macOS 版は Tauri v2 + Rust + 素の HTML/JS（`src-tauri/` と `src/`）で作っています。履歴・定型文・言語・安全フィルターのコードは両方で共通です。
+Windows 版・macOS 版とも Rust + GPUI（`gpui-proto/`）で作っています。OS ごとに違うのはホットキー・窓の位置・貼り付けなどの一部だけ（`win.rs` / `mac.rs`）です。
 
 ```powershell
 cd gpui-proto

@@ -16,7 +16,7 @@ use crate::config::{self, Config, Keys};
 use crate::text_area::TextArea;
 use crate::text_input::{InputEvent, TextInput};
 use crate::theme::{self, Theme};
-use crate::{Shared, SnipDto, clip, i18n, safety, snippets, updater, win};
+use crate::{Shared, SnipDto, clip, i18n, safety, snippets, updater, os};
 
 /// 開いている設定窓
 struct SettingsWin(WindowHandle<Settings>);
@@ -24,6 +24,9 @@ impl gpui::Global for SettingsWin {}
 
 /// 設定窓を開く（開いていれば前に出す）。page を渡すとそのページを出す（情報ページなら更新も確認する）
 pub fn open(sh: Arc<Shared>, page: Option<Page>, cx: &mut App) {
+    // macOS: メニューバー常駐のアプリは、明示しないと窓が前に出ない
+    #[cfg(target_os = "macos")]
+    cx.activate(true);
     let go = move |this: &mut Settings, cx: &mut Context<Settings>| {
         if let Some(p) = page {
             this.set_page(p, cx);
@@ -206,7 +209,7 @@ impl Settings {
             max_images,
             excl_add,
             langs,
-            autostart: win::autostart_enabled(),
+            autostart: os::autostart_enabled(),
             clear_armed: false,
             count,
             busy: false,
@@ -297,7 +300,7 @@ impl Settings {
     // ---------- 一般 ----------
 
     fn set_hotkey(&mut self, combo: String) {
-        if win::set_hotkey(&combo) {
+        if os::set_hotkey(&combo) {
             self.sh.update_cfg(|c| c.hotkey = combo.clone());
             *self.sh.hotkey.lock().unwrap() = combo;
             self.say("hk", self.sh.tr("common.saved"), false);
@@ -340,10 +343,10 @@ impl Settings {
                     self.capture = Capture::None;
                     self.msg.remove("hk");
                 } else if !has_mod {
-                    self.say("hk", self.sh.trv("gen.needmod", &[("mods", "Ctrl / Alt / Shift")]), true);
+                    self.say("hk", self.sh.trv("gen.needmod", &[("mods", config::mods_help(false))]), true);
                 } else {
                     let c = config::combo(m, &key);
-                    if win::hotkey_supported(&c) {
+                    if os::hotkey_supported(&c) {
                         self.capture = Capture::None;
                         self.set_hotkey(c);
                     } else {
@@ -360,7 +363,7 @@ impl Settings {
                     let real_mod = m.control || m.alt || m.platform;
                     let mut keys = self.sh.cfg().keys.clone();
                     if !real_mod && !config::plain_ok(&key) {
-                        self.say("keys", self.sh.trv("keys.plain", &[("mods", "Ctrl / Alt")]), true);
+                        self.say("keys", self.sh.trv("keys.plain", &[("mods", config::mods_help(true))]), true);
                     } else if let Some(other) = ACTIONS.iter().find(|a| keys_of(&mut keys, a).contains(&c)) {
                         let action = self.sh.tr(&format!("act.{other}"));
                         self.say(
@@ -692,7 +695,7 @@ impl Settings {
             .child(
                 card(t)
                     .child(h3(sh.tr("gen.hk_h")))
-                    .child(p(t, sh.trv("gen.hk_p", &[("mods", "Ctrl / Alt / Shift")])))
+                    .child(p(t, sh.trv("gen.hk_p", &[("mods", config::mods_help(false))])))
                     .child(
                         div()
                             .flex()
@@ -734,8 +737,8 @@ impl Settings {
                 self.autostart,
                 t,
                 cx.listener(|this, _: &ClickEvent, _, cx| {
-                    win::set_autostart(!this.autostart);
-                    this.autostart = win::autostart_enabled();
+                    os::set_autostart(!this.autostart);
+                    this.autostart = os::autostart_enabled();
                     cx.notify();
                 }),
             )))
@@ -756,7 +759,7 @@ impl Settings {
                     .child(p(t, strip_tags(&sh.tr("gen.lang_p"))))
                     .child(langs)
                     .child(div().flex().flex_row().child(button("opendir2", sh.tr("about.open"), t).on_click(cx.listener(
-                        |this, _: &ClickEvent, _, _| win::open_folder(&this.sh.dir.join("locales")),
+                        |this, _: &ClickEvent, _, _| os::open_folder(&this.sh.dir.join("locales")),
                     )))),
             )
     }
@@ -1004,7 +1007,7 @@ impl Settings {
             .flex_row()
             .gap(px(8.))
             .child(button("sopen", sh.tr("snip.open"), t).on_click(cx.listener(|this, _: &ClickEvent, _, _| {
-                win::open_text(&this.sh.snips.lock().unwrap().path)
+                os::open_text(&this.sh.snips.lock().unwrap().path)
             })))
             .child(button("sreload", sh.tr("snip.reload"), t).on_click(cx.listener(
                 |this, _: &ClickEvent, _, cx| this.load_snips(cx),
@@ -1210,7 +1213,7 @@ impl Settings {
                         .rounded(px(6.))
                         .border_1()
                         .border_color(rgb(t.line))
-                        .font_family("Cascadia Mono")
+                        .font_family(theme::MONO_FONT)
                         .text_size(px(13.))
                         .child(self.snip_body.clone()),
                 )
@@ -1350,7 +1353,7 @@ impl Settings {
                             .flex_row()
                             .gap(px(8.))
                             .child(button("safewords", sh.tr("safety.words"), t).on_click(cx.listener(
-                                |this, _: &ClickEvent, _, _| win::open_text(&this.sh.safe.ensure_words_file()),
+                                |this, _: &ClickEvent, _, _| os::open_text(&this.sh.safe.ensure_words_file()),
                             )))
                             .when(!self.busy, |d| {
                                 d.child(
@@ -1466,7 +1469,7 @@ impl Settings {
                     .child(h3(sh.tr("about.dir_h")))
                     .child(p(t, sh.dir.display().to_string()))
                     .child(div().flex().flex_row().child(button("opendir", sh.tr("about.open"), t).on_click(cx.listener(
-                        |this, _: &ClickEvent, _, _| win::open_folder(&this.sh.dir),
+                        |this, _: &ClickEvent, _, _| os::open_folder(&this.sh.dir),
                     )))),
             )
     }
@@ -1517,7 +1520,7 @@ impl Render for Settings {
             .bg(rgb(t.bg))
             .text_color(rgb(t.fg))
             .text_size(px(13.))
-            .font_family("Yu Gothic UI")
+            .font_family(theme::UI_FONT)
             .child(nav)
             .child(
                 div()
@@ -1836,7 +1839,7 @@ fn import_from(sh: &Shared, path: &Path) -> Result<String, String> {
     sh.store.lock().unwrap().set_max(sh.cfg().max_items);
     let mut msg = sh.trv("import.ok", &[("n", &n.to_string())]);
     if hotkey != sh.cfg().hotkey {
-        if win::set_hotkey(&hotkey) {
+        if os::set_hotkey(&hotkey) {
             sh.update_cfg(|x| x.hotkey = hotkey.clone());
             *sh.hotkey.lock().unwrap() = hotkey;
         } else {

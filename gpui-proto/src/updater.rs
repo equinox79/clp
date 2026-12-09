@@ -1,5 +1,5 @@
-//! アプリ内の更新。GitHub Releases の latest.json を見て、新しい版のインストーラーを取得し、
-//! minisign の署名を確かめてから実行する。鍵・latest.json の形式は Tauri 版の更新と同じなので、
+//! アプリ内の更新。GitHub Releases の latest.json を見て、新しい版のインストーラー（macOS は .app.tar.gz）を取得し、
+//! minisign の署名を確かめてから入れ替える。鍵・latest.json の形式は Tauri 版の更新と同じなので、
 //! Tauri 版の利用者もそのままこの版へ更新でき、この版からも同じ仕組みで更新を続けられる。
 use std::io::Read;
 
@@ -14,6 +14,14 @@ pub struct Update {
     url: String,
     signature: String,
 }
+
+/// latest.json の中で、この OS 向けの項目の名前（前にあるものを優先）
+#[cfg(windows)]
+const PLATFORMS: &[&str] = &["windows-x86_64", "windows-x86_64-nsis"];
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+const PLATFORMS: &[&str] = &["darwin-aarch64", "darwin-aarch64-app"];
+#[cfg(all(target_os = "macos", target_arch = "x86_64"))]
+const PLATFORMS: &[&str] = &["darwin-x86_64", "darwin-x86_64-app"];
 
 pub fn current() -> &'static str {
     env!("CARGO_PKG_VERSION")
@@ -42,7 +50,9 @@ pub fn check() -> Result<Option<Update>, String> {
         return Ok(None);
     }
     let plats = &v["platforms"];
-    let p = if plats["windows-x86_64"].is_object() { &plats["windows-x86_64"] } else { &plats["windows-x86_64-nsis"] };
+    let Some(p) = PLATFORMS.iter().map(|k| &plats[*k]).find(|p| p.is_object()) else {
+        return Ok(None); // この OS 向けの版がまだ無い
+    };
     let (Some(url), Some(sig)) = (p["url"].as_str(), p["signature"].as_str()) else {
         return Ok(None); // この OS 向けの版がまだ無い
     };
@@ -68,9 +78,15 @@ fn verify(data: &[u8], signature_b64: &str) -> Result<(), String> {
     pk.verify(data, &sig, false).map_err(|e| e.to_string())
 }
 
-/// インストーラーを取得・確認して実行し、このプロセスを終える（インストーラーが更新後に起動し直す）。
+/// 新しい版を取得・確認して入れ、このプロセスを終える（更新後に起動し直す）。
 /// progress(取得済み, 全体) を随時呼ぶ
 pub fn install(u: &Update, progress: impl Fn(u64, u64)) -> Result<(), String> {
+    let data = download(u, progress)?;
+    verify(&data, &u.signature).map_err(|e| format!("署名を確認できません: {e}"))?;
+    apply(u, &data)
+}
+
+fn download(u: &Update, progress: impl Fn(u64, u64)) -> Result<Vec<u8>, String> {
     let mut resp = ureq::get(&u.url).call().map_err(|e| e.to_string())?;
     let total: u64 = resp
         .headers()
@@ -89,14 +105,72 @@ pub fn install(u: &Update, progress: impl Fn(u64, u64)) -> Result<(), String> {
         data.extend_from_slice(&buf[..n]);
         progress(data.len() as u64, total);
     }
-    verify(&data, &u.signature).map_err(|e| format!("署名を確認できません: {e}"))?;
+    Ok(data)
+}
+
+/// Windows: インストーラーを実行する（インストーラーが更新後に起動し直す）
+#[cfg(windows)]
+fn apply(u: &Update, data: &[u8]) -> Result<(), String> {
     let dir = std::env::temp_dir().join("clp-update");
     let _ = std::fs::create_dir_all(&dir);
     let path = dir.join(format!("clp_{}_x64-setup.exe", u.version));
-    std::fs::write(&path, &data).map_err(|e| e.to_string())?;
+    std::fs::write(&path, data).map_err(|e| e.to_string())?;
     // /P: 進み具合だけ表示 /UPDATE: 更新として入れる /R: 入れ終わったら起動（Tauri 版の更新と同じ引数）
     std::process::Command::new(&path).args(["/P", "/UPDATE", "/R"]).spawn().map_err(|e| e.to_string())?;
     std::process::exit(0);
+}
+
+/// macOS: .app.tar.gz（中身は clp.app。Tauri の更新と同じ形）を展開して今の .app と入れ替え、起動し直す
+#[cfg(target_os = "macos")]
+fn apply(_u: &Update, data: &[u8]) -> Result<(), String> {
+    // …/clp.app/Contents/MacOS/clp → …/clp.app
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let app = exe
+        .ancestors()
+        .nth(3)
+        .filter(|p| p.extension().is_some_and(|e| e == "app"))
+        .ok_or("アプリが .app の中にないため、更新できません")?
+        .to_path_buf();
+    let parent = app.parent().ok_or("更新先が見つかりません")?;
+    // 同じフォルダ（同じボリューム）に展開して、名前の付け替えで入れ替える
+    let work = parent.join(format!(".clp-update-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&work);
+    std::fs::create_dir_all(&work).map_err(|e| format!("{}: {e}", work.display()))?;
+    let res = (|| {
+        tar::Archive::new(flate2::read::GzDecoder::new(data)).unpack(&work).map_err(|e| e.to_string())?;
+        let new = std::fs::read_dir(&work)
+            .map_err(|e| e.to_string())?
+            .flatten()
+            .map(|e| e.path())
+            .find(|p| p.extension().is_some_and(|e| e == "app"))
+            .ok_or("更新ファイルに .app がありません")?;
+        let old = work.join("old.app");
+        std::fs::rename(&app, &old).map_err(|e| e.to_string())?;
+        if let Err(e) = std::fs::rename(&new, &app) {
+            let _ = std::fs::rename(&old, &app); // 元に戻す
+            return Err(e.to_string());
+        }
+        Ok::<_, String>(())
+    })();
+    if let Err(e) = res {
+        let _ = std::fs::remove_dir_all(&work);
+        return Err(e);
+    }
+    // このプロセスが終わってから新しい版を起動し、作業用フォルダを消す
+    let script = format!(
+        "while kill -0 {pid} 2>/dev/null; do sleep 0.2; done; open {app}; rm -rf {work}",
+        pid = std::process::id(),
+        app = sh_quote(&app),
+        work = sh_quote(&work),
+    );
+    std::process::Command::new("/bin/sh").args(["-c", &script]).spawn().map_err(|e| e.to_string())?;
+    std::process::exit(0);
+}
+
+/// シェルに渡すための引用（' で囲む）
+#[cfg(target_os = "macos")]
+fn sh_quote(p: &std::path::Path) -> String {
+    format!("'{}'", p.display().to_string().replace('\'', r"'\''"))
 }
 
 #[cfg(test)]
@@ -118,7 +192,7 @@ mod tests {
     fn verifies_published_release() {
         let body = ureq::get(ENDPOINT).call().unwrap().body_mut().read_to_string().unwrap();
         let v: serde_json::Value = serde_json::from_str(&body).unwrap();
-        let p = &v["platforms"]["windows-x86_64"];
+        let p = &v["platforms"][PLATFORMS[0]];
         let mut resp = ureq::get(p["url"].as_str().unwrap()).call().unwrap();
         let mut data = vec![];
         resp.body_mut().as_reader().read_to_end(&mut data).unwrap();
