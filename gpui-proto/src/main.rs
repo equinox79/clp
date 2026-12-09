@@ -1,5 +1,6 @@
 //! clp の GPUI 版。窓を GPUI で描き、履歴・定型文・言語・安全フィルターは Tauri 版のコードをそのまま使う。
-//! データは Tauri 版と同じ %APPDATA%\clp（形式も同じ）。開発用の side-by-side では %APPDATA%\clp-gpui に分け、
+//! Windows と macOS の両方で動く（OS 依存部分は win.rs / mac.rs）。
+//! データは Tauri 版と同じ %APPDATA%\clp（macOS は ~/Library/Application Support/clp。形式も同じ）。開発用の side-by-side では %APPDATA%\clp-gpui に分け、
 //! 初回だけ本家のデータを複製する。設定のホットキーが使用中なら Ctrl+Alt+B で呼び出す。
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
@@ -24,7 +25,10 @@ mod text_input;
 mod theme;
 mod tray;
 mod updater;
-mod win;
+/// OS 依存部分（Windows: win.rs / macOS: mac.rs。同じ名前の関数をそろえてある）
+#[cfg_attr(windows, path = "win.rs")]
+#[cfg_attr(target_os = "macos", path = "mac.rs")]
+mod os;
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -112,7 +116,12 @@ pub const APP: &str = if cfg!(feature = "side-by-side") { "clp-gpui" } else { "c
 fn data_dir() -> PathBuf {
     static DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
     DIR.get_or_init(|| {
-        let base = std::env::var_os("APPDATA").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."));
+        let base = if cfg!(target_os = "macos") {
+            std::env::var_os("HOME").map(|h| PathBuf::from(h).join("Library/Application Support"))
+        } else {
+            std::env::var_os("APPDATA").map(PathBuf::from)
+        }
+        .unwrap_or_else(|| PathBuf::from("."));
         let dir = base.join(APP);
         let _ = std::fs::create_dir_all(&dir);
         if cfg!(feature = "side-by-side") {
@@ -152,17 +161,20 @@ pub fn log(s: &str) {
 }
 
 fn on_clipboard_changed(sh: &Shared) {
-    if sh.paused.load(Ordering::SeqCst) || win::clip_excluded() {
+    if sh.paused.load(Ordering::SeqCst) || os::clip_excluded() {
         return;
     }
-    let src = win::foreground_app();
-    if !src.is_empty() && src != own_exe_name() {
+    // 前面アプリの識別名（Windows は実行ファイル名、macOS はアプリ名と Bundle ID）。先頭を候補の表示に使う
+    let ids = os::foreground_app();
+    if let Some(src) = ids.first()
+        && src != own_exe_name()
+    {
         let mut r = sh.recent.lock().unwrap();
-        r.retain(|x| x != &src);
+        r.retain(|x| x != src);
         r.insert(0, src.clone());
         r.truncate(8);
     }
-    if !src.is_empty() && sh.cfg().exclude_apps.iter().any(|e| src.contains(&e.to_lowercase())) {
+    if ids.iter().any(|src| sh.cfg().exclude_apps.iter().any(|e| src.contains(&e.to_lowercase()))) {
         return;
     }
     let Some(text) = clip::get_text() else {
@@ -210,10 +222,10 @@ fn capture_image(sh: &Shared) {
 /// クリップボードを監視する（本家と同じく 120ms ごとに番号を見る）
 fn start_monitor(sh: Arc<Shared>) {
     std::thread::spawn(move || {
-        let mut last = win::clip_seq();
+        let mut last = os::clip_seq();
         loop {
             std::thread::sleep(Duration::from_millis(120));
-            let s = win::clip_seq();
+            let s = os::clip_seq();
             if s != last {
                 last = s;
                 on_clipboard_changed(&sh);
@@ -244,7 +256,7 @@ pub fn bind_all_keys(sh: &Shared, cx: &mut App) {
 fn main() {
     let startup = Instant::now();
     // 二重起動しない（更新後の再起動やスタートメニューからの起動が重なっても 1 つだけ）
-    if !win::single_instance(APP) {
+    if !os::single_instance(APP) {
         return;
     }
     let dir = data_dir();
@@ -256,7 +268,7 @@ fn main() {
     let glass = cfg.glass;
     let (tx, rx) = futures::channel::mpsc::unbounded();
     let show_tx = tx.clone();
-    let hotkey = win::start_hotkey(hotkey_cfg, tx);
+    let hotkey = os::start_hotkey(hotkey_cfg, tx);
     let sh = Arc::new(Shared {
         safe: safety::Safety::new(dir.clone()),
         dir,
@@ -273,6 +285,10 @@ fn main() {
     start_monitor(sh.clone());
 
     application().run(move |cx: &mut App| {
+        // macOS: Dock に出さず、メニューバーにだけ常駐する
+        #[cfg(target_os = "macos")]
+        cx.set_activation_policy(gpui::ActivationPolicy::Accessory);
+        os::ensure_permissions();
         bind_all_keys(&sh, cx);
         let bounds = Bounds::centered(None, size(px(WIN_W), px(WIN_H)), cx);
         let sh_tray = sh.clone();

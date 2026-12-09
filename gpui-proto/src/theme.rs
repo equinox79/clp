@@ -42,3 +42,8 @@ pub fn alpha(c: u32, a: f32) -> Rgba {
     x.a = a;
     x
 }
+
+/// 画面の文字の書体（macOS はシステムの書体。日本語は OS が補う）
+pub const UI_FONT: &str = if cfg!(target_os = "macos") { ".SystemUIFont" } else { "Yu Gothic UI" };
+/// 等幅の書体（プレビューなど）
+pub const MONO_FONT: &str = if cfg!(target_os = "macos") { "Menlo" } else { "Cascadia Mono" };
