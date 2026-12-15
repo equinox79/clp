@@ -1242,6 +1242,13 @@ impl Settings {
     fn page_hist(&mut self, t: &Theme, cx: &mut Context<Self>) -> Div {
         let sh = self.sh.clone();
         let c = sh.cfg().clone();
+        // 最後の行は画像の文字（OCR）の説明なので、OCR のない macOS では出さない
+        let search_tips = sh.tr("searchx.p");
+        let search_tips = if cfg!(windows) {
+            search_tips
+        } else {
+            search_tips.rsplit_once('\n').map(|(a, _)| a.to_string()).unwrap_or(search_tips)
+        };
         let field = |label: String, input: &Entity<TextInput>, unit: &str| {
             div()
                 .flex()
@@ -1321,43 +1328,50 @@ impl Settings {
             .child(
                 card(t)
                     .child(h3(sh.tr("searchx.h")))
-                    .child(div().font_family("Cascadia Mono").text_size(px(12.)).text_color(rgb(t.sub)).child(sh.tr("searchx.p"))),
+                    .child(div().font_family(theme::MONO_FONT).text_size(px(12.)).text_color(rgb(t.sub)).child(search_tips)),
             )
-            .child({
-                let (done, total) = sh.store.lock().unwrap().ocr_progress();
-                let status = match crate::ocr::state() {
-                    Some(false) => sh.tr("ocr.none"),
-                    _ => sh.trv("ocr.state", &[("done", &done.to_string()), ("total", &total.to_string())]),
-                };
-                card(t)
-                    .child(h3(sh.tr("ocr.h")))
-                    .child(p(t, sh.tr("ocr.p")))
-                    .child(switch_row(
-                        "ocron",
-                        sh.tr("ocr.on"),
-                        String::new(),
-                        c.ocr,
-                        t,
-                        cx.listener(|this, _: &ClickEvent, _, cx| {
-                            let on = !this.sh.cfg().ocr;
-                            this.sh.update_cfg(|c| c.ocr = on);
-                            cx.notify();
-                        }),
-                    ))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_row()
-                            .items_center()
-                            .gap(px(10.))
-                            .child(div().flex_1().text_size(px(12.)).child(status))
-                            .child(button("ocrredo", sh.tr("ocr.redo"), t).on_click(cx.listener(
-                                |this, _: &ClickEvent, _, cx| {
-                                    this.sh.store.lock().unwrap().clear_ocr();
-                                    cx.notify();
-                                },
-                            ))),
-                    )
+            // OCR は Windows だけ（Windows 標準の OCR を使うため）
+            .children({
+                #[cfg(windows)]
+                let ocr_card = Some({
+                    let (done, total) = sh.store.lock().unwrap().ocr_progress();
+                    let status = match crate::ocr::state() {
+                        Some(false) => sh.tr("ocr.none"),
+                        _ => sh.trv("ocr.state", &[("done", &done.to_string()), ("total", &total.to_string())]),
+                    };
+                    card(t)
+                        .child(h3(sh.tr("ocr.h")))
+                        .child(p(t, sh.tr("ocr.p")))
+                        .child(switch_row(
+                            "ocron",
+                            sh.tr("ocr.on"),
+                            String::new(),
+                            c.ocr,
+                            t,
+                            cx.listener(|this, _: &ClickEvent, _, cx| {
+                                let on = !this.sh.cfg().ocr;
+                                this.sh.update_cfg(|c| c.ocr = on);
+                                cx.notify();
+                            }),
+                        ))
+                        .child(
+                            div()
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .gap(px(10.))
+                                .child(div().flex_1().text_size(px(12.)).child(status))
+                                .child(button("ocrredo", sh.tr("ocr.redo"), t).on_click(cx.listener(
+                                    |this, _: &ClickEvent, _, cx| {
+                                        this.sh.store.lock().unwrap().clear_ocr();
+                                        cx.notify();
+                                    },
+                                ))),
+                        )
+                });
+                #[cfg(not(windows))]
+                let ocr_card = None::<gpui::Div>;
+                ocr_card
             })
             .child(
                 card(t)

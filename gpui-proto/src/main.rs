@@ -18,6 +18,8 @@ mod i18n;
 mod safety;
 mod clip;
 mod config;
+/// 画像の文字読み取り。Windows 標準の OCR を使うので、Windows だけ
+#[cfg(windows)]
 mod ocr;
 mod popup;
 mod query;
@@ -197,7 +199,8 @@ fn on_clipboard_changed(sh: &Shared) {
     if sh.cfg().secret_filter && secret::detect(&text).is_some() {
         return;
     }
-    sh.store.lock().unwrap().insert_from(&text, &src);
+    // app: での絞り込み用。macOS ではアプリ名と Bundle ID のどちらでも探せるように、つなげて覚える
+    sh.store.lock().unwrap().insert_from(&text, &ids.join(" "));
 }
 
 /// クリップボードの画像を PNG にして履歴に保存する
@@ -227,6 +230,7 @@ fn capture_image(sh: &Shared) {
 
 /// 画像の文字読み取り。OCR がまだの画像を 1 枚ずつ処理する（新しくコピーした画像も、以前の版からの画像も同じ流れ）。
 /// 重い処理なので専用のスレッドで、他の作業の邪魔にならないよう間をあけて動かす
+#[cfg(windows)]
 fn start_ocr(sh: Arc<Shared>) {
     std::thread::spawn(move || {
         let mut failed: std::collections::HashSet<i64> = Default::default();
@@ -328,6 +332,7 @@ fn main() {
         update: Mutex::new(None),
     });
     start_monitor(sh.clone());
+    #[cfg(windows)]
     start_ocr(sh.clone());
 
     application().run(move |cx: &mut App| {
