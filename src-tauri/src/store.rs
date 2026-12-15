@@ -538,6 +538,13 @@ impl Store {
         self.items.retain(|i| i.id != id);
     }
 
+    /// 先頭 NORM_CHARS 文字だけ（検索の一致位置の表示用。長い文章を丸ごと読まない）
+    pub fn head(&self, id: i64) -> Option<String> {
+        self.conn
+            .query_row("SELECT substr(text,1,?1) FROM items WHERE id=?2", params![NORM_CHARS as i64, id], |r| r.get(0))
+            .ok()
+    }
+
     pub fn get_text(&self, id: i64) -> Option<String> {
         self.conn
             .query_row("SELECT text FROM items WHERE id=?1", params![id], |r| r.get(0))
