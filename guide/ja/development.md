@@ -95,6 +95,8 @@ cargo test --release --manifest-path gpui-proto/Cargo.toml
 `v` で始まるタグを push すると、GitHub Actions（[`.github/workflows/build.yml`](../../.github/workflows/build.yml)）が Windows 版（GPUI、NSIS インストーラー）と macOS 版（Tauri）をビルドし、Releases に自動で載せます。
 最後に、両方の署名をまとめたアプリ内アップデート用の `latest.json` を作ります。署名の鍵は両方で同じです。
 
+リリースは下書きで作り、全部のファイルがそろった最後に公開します。途中で失敗したときは下書きのまま残り、それまでの版が最新版のままです。Actions で失敗したジョブをやり直すと、続きから公開まで進みます。
+
 ### 初回だけ必要な設定（アップデート署名鍵）
 
 アプリ内アップデートは、署名鍵で更新ファイルを検証します。
