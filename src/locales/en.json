@@ -199,5 +199,16 @@
   "about.saved_to": "Saved: {p}",
   "about.import_confirm": "Replace the current settings and snippets with the contents of the file?",
   "about.dir_h": "Data folder",
-  "about.open": "Open folder"
+  "about.open": "Open folder",
+  "secret.h": "Sensitive data",
+  "secret.p": "Do not record card numbers, private keys, or access tokens (GitHub, AWS, Slack and similar). Checked on this device only.",
+  "secret.on": "Skip sensitive data",
+  "ocr.h": "Text in images (OCR)",
+  "ocr.p": "Reads the text in copied images with the OCR built into Windows, so you can find images by the words in them. Everything stays on this device.",
+  "ocr.on": "Read text in images",
+  "ocr.none": "OCR is not available. Add a language with OCR support in Windows Settings → Time & language → Language & region.",
+  "ocr.state": "Read {done} of {total} images",
+  "ocr.redo": "Read all again",
+  "searchx.h": "Search tips",
+  "searchx.p": "Type words separated by spaces (all must match). You can also add:\napp:chrome  — copied from that app\ntype:url / mail / num / path  — kind of content\ndate:today / yesterday / 7d / 2026-12-01  — when\nre:pattern  — regular expression (everything after re:)\nIn the Images tab the search looks at the text found in images, and Shift+Enter pastes that text."
 }
