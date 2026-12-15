@@ -1,3 +1,6 @@
+// Tauri 版（macOS）は、アプリ別の絞り込みと OCR を使わない。GPUI 版（Windows）と共有しているので許可しておく
+#![allow(dead_code)]
+
 use rusqlite::{params, Connection};
 use serde::Serialize;
 use std::path::Path;
@@ -84,6 +87,16 @@ struct Item {
     norm: String,
     pinned: bool,
     last_used: i64,
+    /// コピー元アプリの実行ファイル名（小文字）。以前の版で保存したものは空
+    app: String,
+}
+
+/// `Store::search_with` に渡す、1件分の検索用の情報
+pub struct Probe<'a> {
+    /// 先頭 NORM_CHARS 文字を正規化したもの（NFKC・小文字・ひらがな）
+    pub norm: &'a str,
+    pub app: &'a str,
+    pub last_used: i64,
 }
 
 /// 画像履歴の1件（PNG 本体は DB にあり、メモリには持たない）
@@ -95,6 +108,12 @@ struct ImgItem {
     pinned: bool,
     last_used: i64,
     thumb: Option<String>,
+    /// OCR で読み取った文字を検索用に正規化したもの（読み取り前・文字なしは空）
+    ocr_norm: String,
+    /// 一覧に出す、OCR 文字の先頭の一部
+    ocr_preview: String,
+    /// OCR を実行済みか（文字が見つからなかった画像も true）
+    ocr_done: bool,
 }
 
 pub struct Store {
@@ -153,10 +172,17 @@ impl Store {
         )?;
         // 以前の版のDBには thumb 列がない
         let _ = conn.execute("ALTER TABLE images ADD COLUMN thumb BLOB", []);
+        let _ = conn.execute("ALTER TABLE items ADD COLUMN app TEXT NOT NULL DEFAULT ''", []);
+        // OCR の結果。NULL は「まだ読み取っていない」、空文字は「読み取ったが文字なし」
+        let _ = conn.execute("ALTER TABLE images ADD COLUMN ocr TEXT", []);
         let mut imgs = Vec::new();
         {
-            let mut st = conn.prepare("SELECT id, w, h, length(png), pinned, last_used_at, thumb FROM images")?;
-            let rows = st.query_map([], |r| {
+            let mut st = conn.prepare(
+                "SELECT id, w, h, length(png), pinned, last_used_at, thumb, substr(ocr,1,?1), ocr IS NOT NULL FROM images",
+            )?;
+            let rows = st.query_map(params![NORM_CHARS as i64], |r| {
+                let ocr: Option<String> = r.get(7)?;
+                let ocr = ocr.unwrap_or_default();
                 Ok(ImgItem {
                     id: r.get(0)?,
                     w: r.get(1)?,
@@ -165,6 +191,9 @@ impl Store {
                     pinned: r.get::<_, i64>(4)? != 0,
                     last_used: r.get(5)?,
                     thumb: r.get::<_, Option<Vec<u8>>>(6)?.map(|b| data_url(&b)),
+                    ocr_norm: normalize(&ocr),
+                    ocr_preview: make_preview(&ocr),
+                    ocr_done: r.get::<_, i64>(8)? != 0,
                 })
             })?;
             for r in rows {
@@ -174,7 +203,7 @@ impl Store {
         let mut items = Vec::new();
         {
             let mut st = conn.prepare(
-                "SELECT id, substr(text,1,?1), pinned, last_used_at FROM items",
+                "SELECT id, substr(text,1,?1), pinned, last_used_at, app FROM items",
             )?;
             let rows = st.query_map(params![NORM_CHARS as i64], |r| {
                 Ok((
@@ -182,16 +211,18 @@ impl Store {
                     r.get::<_, String>(1)?,
                     r.get::<_, i64>(2)?,
                     r.get::<_, i64>(3)?,
+                    r.get::<_, String>(4)?,
                 ))
             })?;
             for r in rows {
-                let (id, head, pinned, last_used) = r?;
+                let (id, head, pinned, last_used, app) = r?;
                 items.push(Item {
                     id,
                     preview: make_preview(&head),
                     norm: normalize(&head),
                     pinned: pinned != 0,
                     last_used,
+                    app,
                 });
             }
         }
@@ -239,9 +270,77 @@ impl Store {
             pinned: false,
             last_used: now,
             thumb: thumb.map(data_url),
+            ocr_norm: String::new(),
+            ocr_preview: String::new(),
+            ocr_done: false,
         });
         self.sort();
         self.prune_images();
+    }
+
+    /// OCR をまだ実行していない画像
+    pub fn images_without_ocr(&self) -> Vec<i64> {
+        self.imgs.iter().filter(|i| !i.ocr_done).map(|i| i.id).collect()
+    }
+
+    /// OCR 済みの画像数と、画像の総数
+    pub fn ocr_progress(&self) -> (usize, usize) {
+        (self.imgs.iter().filter(|i| i.ocr_done).count(), self.imgs.len())
+    }
+
+    /// OCR の結果を保存する（文字がなければ空文字。「実行済み」の印にもなる）
+    pub fn set_ocr(&mut self, id: i64, text: &str) {
+        let _ = self.conn.execute("UPDATE images SET ocr=?1 WHERE id=?2", params![text, id]);
+        if let Some(it) = self.imgs.iter_mut().find(|i| i.id == id) {
+            let head: String = text.chars().take(NORM_CHARS).collect();
+            it.ocr_norm = normalize(&head);
+            it.ocr_preview = make_preview(&head);
+            it.ocr_done = true;
+        }
+    }
+
+    /// OCR の結果を消して、未実行に戻す（OCR をオフにしたとき・やり直すとき）
+    pub fn clear_ocr(&mut self) {
+        let _ = self.conn.execute("UPDATE images SET ocr=NULL", []);
+        for it in &mut self.imgs {
+            it.ocr_norm.clear();
+            it.ocr_preview.clear();
+            it.ocr_done = false;
+        }
+    }
+
+    pub fn get_ocr(&self, id: i64) -> Option<String> {
+        self.conn
+            .query_row("SELECT ocr FROM images WHERE id=?1", params![id], |r| r.get::<_, Option<String>>(0))
+            .ok()
+            .flatten()
+            .filter(|s| !s.is_empty())
+    }
+
+    /// 画像を OCR の文字で検索する（語はすべて含む）。空の語なら全件
+    pub fn search_images(&self, terms: &[String]) -> Vec<Row> {
+        self.imgs
+            .iter()
+            .filter(|i| terms.iter().all(|t| i.ocr_norm.contains(t.as_str())))
+            .take(LIMIT)
+            .map(|i| self.img_row(i))
+            .collect()
+    }
+
+    fn img_row(&self, i: &ImgItem) -> Row {
+        Row {
+            id: i.id,
+            label: String::new(),
+            // 文字が読めた画像は、その先頭を一覧に出す
+            preview: if i.ocr_preview.is_empty() {
+                format!("{} × {}  ·  {} KB", i.w, i.h, (i.bytes + 1023) / 1024)
+            } else {
+                i.ocr_preview.clone()
+            },
+            pinned: i.pinned,
+            ts: i.last_used,
+            thumb: i.thumb.clone(),
+        }
     }
 
     /// サムネイルがまだない画像（以前の版で保存したもの）
@@ -323,21 +422,16 @@ impl Store {
 
     /// 画像タブの一覧（検索語は使わない）。preview は「幅×高さ · サイズ」
     pub fn images(&self) -> Vec<Row> {
-        self.imgs
-            .iter()
-            .take(LIMIT)
-            .map(|i| Row {
-                id: i.id,
-                label: String::new(),
-                preview: format!("{} × {}  ·  {} KB", i.w, i.h, (i.bytes + 1023) / 1024),
-                pinned: i.pinned,
-                ts: i.last_used,
-                thumb: i.thumb.clone(),
-            })
-            .collect()
+        self.search_images(&[])
     }
 
     pub fn insert(&mut self, text: &str) {
+        self.insert_from(text, "");
+    }
+
+    /// `app` はコピー元アプリの実行ファイル名（分からなければ空）。同じ内容を再コピーしたときは新しい方で上書き
+    pub fn insert_from(&mut self, text: &str, app: &str) {
+        let app = app.to_lowercase();
         let hash = fnv(text) as i64;
         let now = now_ms();
         let existing: Option<i64> = self
@@ -345,14 +439,20 @@ impl Store {
             .query_row("SELECT id FROM items WHERE hash=?1", params![hash], |r| r.get(0))
             .ok();
         if let Some(id) = existing {
+            if !app.is_empty() {
+                let _ = self.conn.execute("UPDATE items SET app=?1 WHERE id=?2", params![app, id]);
+                if let Some(it) = self.items.iter_mut().find(|i| i.id == id) {
+                    it.app = app;
+                }
+            }
             self.touch(id);
             return;
         }
         if self
             .conn
             .execute(
-                "INSERT INTO items(hash,text,pinned,created_at,last_used_at) VALUES(?1,?2,0,?3,?3)",
-                params![hash, text, now],
+                "INSERT INTO items(hash,text,pinned,created_at,last_used_at,app) VALUES(?1,?2,0,?3,?3,?4)",
+                params![hash, text, now, app],
             )
             .is_err()
         {
@@ -366,6 +466,7 @@ impl Store {
             norm: normalize(&head),
             pinned: false,
             last_used: now,
+            app,
         });
         self.sort();
         self.prune();
@@ -445,9 +546,14 @@ impl Store {
 
     pub fn search(&self, query: &str) -> Vec<Row> {
         let ts = terms(query);
+        self.search_with(|p| ts.iter().all(|t| p.norm.contains(t.as_str())))
+    }
+
+    /// 条件を自由に決められる検索（正規表現・アプリ・種類・日付の絞り込み用）
+    pub fn search_with(&self, pred: impl Fn(&Probe) -> bool) -> Vec<Row> {
         self.items
             .iter()
-            .filter(|i| ts.iter().all(|t| i.norm.contains(t.as_str())))
+            .filter(|i| pred(&Probe { norm: &i.norm, app: &i.app, last_used: i.last_used }))
             .take(LIMIT)
             .map(|i| Row {
                 id: i.id,

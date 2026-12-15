@@ -199,5 +199,16 @@
   "about.saved_to": "已保存：{p}",
   "about.import_confirm": "将用文件内容替换当前的设置和常用语。是否继续？",
   "about.dir_h": "数据位置",
-  "about.open": "打开文件夹"
+  "about.open": "打开文件夹",
+  "secret.h": "敏感数据",
+  "secret.p": "不记录银行卡号、私钥和访问令牌（GitHub、AWS、Slack 等）。仅在本设备上判断。",
+  "secret.on": "不记录敏感数据",
+  "ocr.h": "图片中的文字（OCR）",
+  "ocr.p": "用 Windows 自带的 OCR 识别复制的图片中的文字，让你可以按图片里的文字查找图片。所有处理都在本设备上完成。",
+  "ocr.on": "识别图片中的文字",
+  "ocr.none": "无法使用 OCR。请在 Windows“设置 → 时间和语言 → 语言和区域”中添加支持 OCR 的语言。",
+  "ocr.state": "已识别 {done} / {total} 张",
+  "ocr.redo": "全部重新识别",
+  "searchx.h": "搜索技巧",
+  "searchx.p": "用空格分隔多个词（须全部匹配）。还可以加上：\napp:chrome  — 来自该应用的复制内容\ntype:url / mail / num / path  — 内容类型\ndate:today / yesterday / 7d / 2026-12-01  — 日期\nre:模式  — 正则表达式（re: 之后的全部内容）\n在“图片”标签页中，搜索的是图片里识别出的文字，按 Shift+Enter 可粘贴这些文字。"
 }

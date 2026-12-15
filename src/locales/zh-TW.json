@@ -199,5 +199,16 @@
   "about.saved_to": "已儲存：{p}",
   "about.import_confirm": "將以檔案內容取代目前的設定與常用語。要繼續嗎？",
   "about.dir_h": "資料位置",
-  "about.open": "開啟資料夾"
+  "about.open": "開啟資料夾",
+  "secret.h": "敏感資料",
+  "secret.p": "不記錄信用卡號、私密金鑰和存取權杖（GitHub、AWS、Slack 等）。僅在本裝置上判斷。",
+  "secret.on": "不記錄敏感資料",
+  "ocr.h": "圖片中的文字（OCR）",
+  "ocr.p": "使用 Windows 內建的 OCR 辨識複製的圖片中的文字，讓你可以依圖片裡的文字尋找圖片。所有處理都在本裝置上完成。",
+  "ocr.on": "辨識圖片中的文字",
+  "ocr.none": "無法使用 OCR。請在 Windows「設定 → 時間與語言 → 語言與地區」中新增支援 OCR 的語言。",
+  "ocr.state": "已辨識 {done} / {total} 張",
+  "ocr.redo": "全部重新辨識",
+  "searchx.h": "搜尋技巧",
+  "searchx.p": "以空格分隔多個詞（須全部符合）。還可以加上：\napp:chrome  — 來自該應用程式的複製內容\ntype:url / mail / num / path  — 內容類型\ndate:today / yesterday / 7d / 2026-12-01  — 日期\nre:模式  — 正規表示式（re: 之後的全部內容）\n在「圖片」分頁中，搜尋的是圖片裡辨識出的文字，按 Shift+Enter 可貼上這些文字。"
 }
