@@ -199,5 +199,16 @@
   "about.saved_to": "Gespeichert: {p}",
   "about.import_confirm": "Aktuelle Einstellungen und Textbausteine durch den Inhalt der Datei ersetzen?",
   "about.dir_h": "Datenordner",
-  "about.open": "Ordner öffnen"
+  "about.open": "Ordner öffnen",
+  "secret.h": "Sensible Daten",
+  "secret.p": "Kartennummern, private Schlüssel und Zugriffstoken (GitHub, AWS, Slack u. a.) werden nicht gespeichert. Die Prüfung erfolgt nur auf diesem Gerät.",
+  "secret.on": "Sensible Daten überspringen",
+  "ocr.h": "Text in Bildern (OCR)",
+  "ocr.p": "Liest den Text kopierter Bilder mit der in Windows eingebauten OCR, damit du Bilder anhand der enthaltenen Wörter findest. Alles bleibt auf diesem Gerät.",
+  "ocr.on": "Text in Bildern lesen",
+  "ocr.none": "OCR ist nicht verfügbar. Füge in den Windows-Einstellungen unter Zeit & Sprache → Sprache & Region eine Sprache mit OCR-Unterstützung hinzu.",
+  "ocr.state": "{done} von {total} Bildern gelesen",
+  "ocr.redo": "Alle erneut lesen",
+  "searchx.h": "Suchtipps",
+  "searchx.p": "Gib Wörter durch Leerzeichen getrennt ein (alle müssen passen). Zusätzlich möglich:\napp:chrome  — aus dieser App kopiert\ntype:url / mail / num / path  — Art des Inhalts\ndate:today / yesterday / 7d / 2026-12-01  — Datum\nre:Muster  — regulärer Ausdruck (alles nach re:)\nIm Tab „Bilder“ durchsucht die Suche den in Bildern gefundenen Text; Umschalt+Eingabe fügt diesen Text ein."
 }

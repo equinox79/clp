@@ -1320,6 +1320,64 @@ impl Settings {
             )
             .child(
                 card(t)
+                    .child(h3(sh.tr("searchx.h")))
+                    .child(div().font_family("Cascadia Mono").text_size(px(12.)).text_color(rgb(t.sub)).child(sh.tr("searchx.p"))),
+            )
+            .child({
+                let (done, total) = sh.store.lock().unwrap().ocr_progress();
+                let status = match crate::ocr::state() {
+                    Some(false) => sh.tr("ocr.none"),
+                    _ => sh.trv("ocr.state", &[("done", &done.to_string()), ("total", &total.to_string())]),
+                };
+                card(t)
+                    .child(h3(sh.tr("ocr.h")))
+                    .child(p(t, sh.tr("ocr.p")))
+                    .child(switch_row(
+                        "ocron",
+                        sh.tr("ocr.on"),
+                        String::new(),
+                        c.ocr,
+                        t,
+                        cx.listener(|this, _: &ClickEvent, _, cx| {
+                            let on = !this.sh.cfg().ocr;
+                            this.sh.update_cfg(|c| c.ocr = on);
+                            cx.notify();
+                        }),
+                    ))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(10.))
+                            .child(div().flex_1().text_size(px(12.)).child(status))
+                            .child(button("ocrredo", sh.tr("ocr.redo"), t).on_click(cx.listener(
+                                |this, _: &ClickEvent, _, cx| {
+                                    this.sh.store.lock().unwrap().clear_ocr();
+                                    cx.notify();
+                                },
+                            ))),
+                    )
+            })
+            .child(
+                card(t)
+                    .child(h3(sh.tr("secret.h")))
+                    .child(p(t, sh.tr("secret.p")))
+                    .child(switch_row(
+                        "secreton",
+                        sh.tr("secret.on"),
+                        String::new(),
+                        c.secret_filter,
+                        t,
+                        cx.listener(|this, _: &ClickEvent, _, cx| {
+                            let on = !this.sh.cfg().secret_filter;
+                            this.sh.update_cfg(|c| c.secret_filter = on);
+                            cx.notify();
+                        }),
+                    )),
+            )
+            .child(
+                card(t)
                     .child(h3(sh.tr("safety.h")))
                     .child(p(t, sh.tr("safety.p")))
                     .child(switch_row(

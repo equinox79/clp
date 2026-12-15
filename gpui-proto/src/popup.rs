@@ -67,7 +67,8 @@ enum Mode {
 enum Preview {
     None,
     Text(String),
-    Image(Arc<RenderImage>),
+    /// 画像と、OCR で読み取った文字（なければ空）
+    Image(Arc<RenderImage>, String),
 }
 
 pub struct Popup {
@@ -161,8 +162,12 @@ impl Popup {
     fn refresh(&mut self, cx: &mut Context<Self>) {
         let q = self.query(cx);
         self.rows = match self.mode {
-            Mode::History => self.shared.store.lock().unwrap().search(&q),
-            Mode::Images => self.shared.store.lock().unwrap().images(),
+            Mode::History => {
+                let qq = crate::query::parse(&q);
+                self.shared.store.lock().unwrap().search_with(|p| qq.matches(p))
+            }
+            // 画像は、OCR で読み取った文字で検索する
+            Mode::Images => self.shared.store.lock().unwrap().search_images(&store::terms(&q)),
             Mode::Snippets => self.shared.snips.lock().unwrap().search(&q),
         };
         if self.mode == Mode::Images {
@@ -184,15 +189,14 @@ impl Popup {
             None => Preview::None,
             Some(r) => match self.mode {
                 // プレビュー欄（約 300×330）の 2 倍まで縮める（高 DPI でもぼやけない大きさ）
-                Mode::Images => self
-                    .shared
-                    .store
-                    .lock()
-                    .unwrap()
-                    .get_image(r.id)
-                    .and_then(|png| clip::render_image(&png, 640, 680))
-                    .map(|im| Preview::Image(Arc::new(im)))
-                    .unwrap_or(Preview::None),
+                Mode::Images => {
+                    let s = self.shared.store.lock().unwrap();
+                    let text = s.get_ocr(r.id).unwrap_or_default();
+                    s.get_image(r.id)
+                        .and_then(|png| clip::render_image(&png, 640, 680))
+                        .map(|im| Preview::Image(Arc::new(im), text))
+                        .unwrap_or(Preview::None)
+                }
                 Mode::History => Preview::Text(
                     self.shared.store.lock().unwrap().get_text(r.id).map(|t| visible(&t)).unwrap_or_default(),
                 ),
@@ -201,7 +205,7 @@ impl Popup {
                 ),
             },
         };
-        if let Preview::Image(old) = std::mem::replace(&mut self.preview, new) {
+        if let Preview::Image(old, _) = std::mem::replace(&mut self.preview, new) {
             self.to_drop.push(old);
         }
     }
@@ -250,6 +254,15 @@ impl Popup {
         let id = r.id;
         let sh = &self.shared;
         let ok = match self.mode {
+            // Shift+Enter など（文字の整形つきの貼り付け）は、画像ではなく OCR で読み取った文字を貼る
+            Mode::Images if x != Xform::None => {
+                let Some(text) = sh.store.lock().unwrap().get_ocr(id).map(|t| clip::transform(&t, x)) else { return };
+                if text.is_empty() {
+                    return;
+                }
+                sh.self_hash.store(fnv(&text), Ordering::SeqCst);
+                clip::set_text(&text)
+            }
             Mode::Images => {
                 let png = {
                     let mut s = sh.store.lock().unwrap();
@@ -456,7 +469,7 @@ impl Render for Popup {
         let fs = cfg.font_size.clamp(10, 28) as f32;
         // すりガラスのときは背景を半透明にして、OS のぼかしを透かす
         let op = if cfg.glass { (100 - cfg.glass_transparency.min(80)) as f32 / 100. } else { 1. };
-        let terms = if self.mode == Mode::Images { vec![] } else { store::terms(&self.query(cx)) };
+        let terms = store::terms(&self.query(cx));
         let count = self.rows.len();
         let tab = |id: &'static str, key: &str, m: Mode, cx: &mut Context<Self>| {
             let on = self.mode == m;
@@ -544,13 +557,35 @@ impl Render for Popup {
         let preview = match &self.preview {
             Preview::None => preview,
             Preview::Text(s) => preview.px(px(14.)).py(px(8.)).child(styled_preview(s, t.accent)),
-            Preview::Image(im) => preview
+            Preview::Image(im, text) => preview
                 .p(px(8.))
                 .flex()
-                .items_center()
-                .justify_center()
+                .flex_col()
+                .gap(px(6.))
                 .bg(theme::alpha(t.fg, 0.03))
-                .child(img(im.clone()).max_w_full().max_h_full().object_fit(ObjectFit::Contain)),
+                .child(
+                    div()
+                        .flex_1()
+                        .min_h_0()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(img(im.clone()).max_w_full().max_h_full().object_fit(ObjectFit::Contain)),
+                )
+                // 読み取った文字（先頭の数行）。Shift+Enter で、この文字を貼り付けられる
+                .when(!text.is_empty(), |d| {
+                    d.child(
+                        div()
+                            .flex_none()
+                            .max_h(px(70.))
+                            .overflow_hidden()
+                            .pt(px(6.))
+                            .border_t_1()
+                            .border_color(rgb(t.line))
+                            .text_size(px(12.))
+                            .child(styled_preview(&visible(text), t.accent)),
+                    )
+                }),
         };
 
         let body = if self.mode == Mode::Images {

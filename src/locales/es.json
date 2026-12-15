@@ -199,5 +199,16 @@
   "about.saved_to": "Guardado: {p}",
   "about.import_confirm": "¿Reemplazar los ajustes y fragmentos actuales con el contenido del archivo?",
   "about.dir_h": "Carpeta de datos",
-  "about.open": "Abrir carpeta"
+  "about.open": "Abrir carpeta",
+  "secret.h": "Datos sensibles",
+  "secret.p": "No guarda números de tarjeta, claves privadas ni tokens de acceso (GitHub, AWS, Slack y similares). Se comprueba solo en este equipo.",
+  "secret.on": "Omitir datos sensibles",
+  "ocr.h": "Texto en imágenes (OCR)",
+  "ocr.p": "Lee el texto de las imágenes copiadas con el OCR integrado de Windows, para que puedas encontrar imágenes por las palabras que contienen. Todo se queda en este equipo.",
+  "ocr.on": "Leer el texto de las imágenes",
+  "ocr.none": "OCR no disponible. Añade un idioma con compatibilidad con OCR en Configuración de Windows → Hora e idioma → Idioma y región.",
+  "ocr.state": "{done} de {total} imágenes leídas",
+  "ocr.redo": "Volver a leer todo",
+  "searchx.h": "Consejos de búsqueda",
+  "searchx.p": "Escribe palabras separadas por espacios (deben coincidir todas). También puedes añadir:\napp:chrome  — copiado desde esa aplicación\ntype:url / mail / num / path  — tipo de contenido\ndate:today / yesterday / 7d / 2026-12-01  — fecha\nre:patrón  — expresión regular (todo lo que sigue a re:)\nEn la pestaña Imágenes, la búsqueda usa el texto encontrado en las imágenes, y Mayús+Intro pega ese texto."
 }

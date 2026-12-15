@@ -787,7 +787,7 @@ dependencies = [
 
 [[package]]
 name = "clp"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "arboard",
  "base64 0.22.1",
@@ -803,6 +803,7 @@ dependencies = [
  "objc2 0.6.5",
  "png 0.17.16",
  "raw-window-handle",
+ "regex",
  "rusqlite",
  "serde",
  "serde_json",

@@ -59,6 +59,10 @@ pub struct Config {
     pub max_kb: usize,
     pub max_images: usize,
     pub safety: bool,
+    /// カード番号・秘密鍵・トークンに見える文字を記録しない
+    pub secret_filter: bool,
+    /// 画像の文字を読み取って検索できるようにする（Windows 標準の OCR。画像は端末の外に出ない）
+    pub ocr: bool,
     pub check_updates: bool,
     pub close_on_blur: bool,
     pub font_size: usize,
@@ -80,6 +84,8 @@ impl Default for Config {
             max_kb: 1024,
             max_images: 100,
             safety: false,
+            secret_filter: true,
+            ocr: true,
             check_updates: true,
             close_on_blur: true,
             font_size: 14,
