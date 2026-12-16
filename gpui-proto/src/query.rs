@@ -134,6 +134,11 @@ fn kind_of(norm: &str) -> Option<Kind> {
 }
 
 impl Query {
+    /// 検索に使う語（正規化済み）。一覧で一致箇所を見せるのに使う
+    pub fn terms(&self) -> &[String] {
+        &self.terms
+    }
+
     /// 絞り込みも正規表現もない、空の検索か（テスト用）
     #[cfg(test)]
     pub fn is_empty(&self) -> bool {
@@ -161,6 +166,27 @@ impl Query {
             None => true,
         }
     }
+}
+
+/// 一致した語が行の先頭から遠いとき、一致箇所の少し手前から始まる表示用の文字を作る（先頭付近なら None）。
+/// `head` は本文の先頭部分、`terms` は正規化済みの語。語は正規化した本文で探し、元の文字の位置に戻す
+pub fn snippet(head: &str, terms: &[String]) -> Option<String> {
+    const LEAD: usize = 12; // 一致の手前に残す文字数
+    let mut norm = String::new();
+    let mut origin: Vec<usize> = Vec::new(); // 正規化した本文の各バイト → 元の文字の番号
+    let mut buf = [0u8; 4];
+    for (i, c) in head.chars().enumerate() {
+        let n = normalize(c.encode_utf8(&mut buf));
+        origin.extend(std::iter::repeat(i).take(n.len()));
+        norm.push_str(&n);
+    }
+    let pos = terms.iter().filter(|t| !t.is_empty()).filter_map(|t| norm.find(t.as_str())).min()?;
+    let at = *origin.get(pos)?;
+    if at <= LEAD {
+        return None;
+    }
+    let rest: String = head.chars().skip(at - LEAD).collect();
+    Some(format!("…{}", crate::store::make_preview(&rest)))
 }
 
 #[cfg(test)]
@@ -325,5 +351,23 @@ mod tests {
         assert!(s.images_without_ocr().is_empty());
         s.clear_ocr();
         assert_eq!(s.images_without_ocr(), vec![1]);
+    }
+
+    #[test]
+    fn snippet_shows_match_area() {
+        let long = format!("{}確認{}", "あ".repeat(60), "い".repeat(60));
+        let s = snippet(&long, &["確認".to_string()]).unwrap();
+        assert!(s.starts_with('…') && s.contains("確認"));
+        assert!(s.chars().count() < 120);
+        // 先頭付近の一致は、そのまま（None）
+        assert_eq!(snippet("確認してください", &["確認".to_string()]), None);
+        // 全角・大文字小文字の違いを越えて探し、元の文字で返す
+        let t = format!("{}ＦＯＯ bar", "x".repeat(40));
+        let s = snippet(&t, &["foo".to_string()]).unwrap();
+        assert!(s.contains("ＦＯＯ"));
+        // 一致がなければ None。改行は ⏎ に
+        assert_eq!(snippet("abc", &["zzz".to_string()]), None);
+        let m = format!("{}\nx\ny z", "a".repeat(30));
+        assert!(snippet(&m, &["y".to_string()]).unwrap().contains('⏎'));
     }
 }

@@ -76,6 +76,8 @@ pub struct Popup {
     input: Entity<TextInput>,
     mode: Mode,
     rows: Vec<Row>,
+    /// いまの検索の語（正規化済み）。一覧とプレビューで一致箇所を強調するのに使う
+    terms: Vec<String>,
     sel: usize,
     preview: Preview,
     /// 画像タブのサムネイル（id ごとに一度だけデコード）
@@ -138,6 +140,7 @@ impl Popup {
             input,
             mode: Mode::History,
             rows: vec![],
+            terms: vec![],
             sel: 0,
             preview: Preview::None,
             thumbs: HashMap::new(),
@@ -161,10 +164,21 @@ impl Popup {
     /// 今のタブと検索語で一覧を作り直す
     fn refresh(&mut self, cx: &mut Context<Self>) {
         let q = self.query(cx);
+        self.terms = if self.mode == Mode::History { crate::query::parse(&q).terms().to_vec() } else { store::terms(&q) };
         self.rows = match self.mode {
             Mode::History => {
                 let qq = crate::query::parse(&q);
-                self.shared.store.lock().unwrap().search_with(|p| qq.matches(p))
+                let st = self.shared.store.lock().unwrap();
+                let mut rows = st.search_with(|p| qq.matches(p));
+                // 一致した語が行の先頭から遠いときは、一致箇所が見える位置から表示する
+                if !qq.terms().is_empty() {
+                    for r in &mut rows {
+                        if let Some(s) = st.head(r.id).and_then(|h| crate::query::snippet(&h, qq.terms())) {
+                            r.preview = s;
+                        }
+                    }
+                }
+                rows
             }
             // 画像は、OCR で読み取った文字で検索する
             Mode::Images => self.shared.store.lock().unwrap().search_images(&store::terms(&q)),
@@ -191,18 +205,20 @@ impl Popup {
                 // プレビュー欄（約 300×330）の 2 倍まで縮める（高 DPI でもぼやけない大きさ）
                 Mode::Images => {
                     let s = self.shared.store.lock().unwrap();
-                    let text = s.get_ocr(r.id).unwrap_or_default();
+                    let text = focus(&visible(&s.get_ocr(r.id).unwrap_or_default()), &self.terms);
                     s.get_image(r.id)
                         .and_then(|png| clip::render_image(&png, 640, 680))
                         .map(|im| Preview::Image(Arc::new(im), text))
                         .unwrap_or(Preview::None)
                 }
-                Mode::History => Preview::Text(
-                    self.shared.store.lock().unwrap().get_text(r.id).map(|t| visible(&t)).unwrap_or_default(),
-                ),
-                Mode::Snippets => Preview::Text(
-                    self.shared.snips.lock().unwrap().get(r.id).map(|s| visible(&s.body)).unwrap_or_default(),
-                ),
+                Mode::History => Preview::Text(focus(
+                    &self.shared.store.lock().unwrap().get_text(r.id).map(|t| visible(&t)).unwrap_or_default(),
+                    &self.terms,
+                )),
+                Mode::Snippets => Preview::Text(focus(
+                    &self.shared.snips.lock().unwrap().get(r.id).map(|s| visible(&s.body)).unwrap_or_default(),
+                    &self.terms,
+                )),
             },
         };
         if let Preview::Image(old, _) = std::mem::replace(&mut self.preview, new) {
@@ -469,7 +485,7 @@ impl Render for Popup {
         let fs = cfg.font_size.clamp(10, 28) as f32;
         // すりガラスのときは背景を半透明にして、OS のぼかしを透かす
         let op = if cfg.glass { (100 - cfg.glass_transparency.min(80)) as f32 / 100. } else { 1. };
-        let terms = store::terms(&self.query(cx));
+        let terms = self.terms.clone();
         let count = self.rows.len();
         let tab = |id: &'static str, key: &str, m: Mode, cx: &mut Context<Self>| {
             let on = self.mode == m;
@@ -556,7 +572,7 @@ impl Render for Popup {
             .text_color(rgb(t.sub));
         let preview = match &self.preview {
             Preview::None => preview,
-            Preview::Text(s) => preview.px(px(14.)).py(px(8.)).child(styled_preview(s, t.accent)),
+            Preview::Text(s) => preview.px(px(14.)).py(px(8.)).child(styled_preview(s, t.accent, &self.terms, t.mark)),
             Preview::Image(im, text) => preview
                 .p(px(8.))
                 .flex()
@@ -583,7 +599,7 @@ impl Render for Popup {
                             .border_t_1()
                             .border_color(rgb(t.line))
                             .text_size(px(12.))
-                            .child(styled_preview(&visible(text), t.accent)),
+                            .child(styled_preview(text, t.accent, &self.terms, t.mark)),
                     )
                 }),
         };
@@ -778,14 +794,58 @@ fn visible(t: &str) -> String {
     out
 }
 
-fn styled_preview(s: &str, accent: u32) -> StyledText {
+/// プレビューが長い文章の途中の一致を見せられるよう、一致箇所の少し手前から表示する（先頭付近なら、そのまま）
+fn focus(vis: &str, terms: &[String]) -> String {
+    const LEAD: usize = 25; // 一致の手前に残す文字数
+    const NEAR: usize = 50; // 先頭からこの文字数以内の一致は、切らずにそのまま見せる
+    let dummy = HighlightStyle::default();
+    let Some((r, _)) = highlights(vis, terms, dummy).into_iter().next() else { return vis.to_string() };
+    let at = vis[..r.start].chars().count();
+    if at <= NEAR {
+        return vis.to_string();
+    }
+    let rest: String = vis.chars().skip(at - LEAD).collect();
+    format!("…{rest}")
+}
+
+fn styled_preview(s: &str, accent: u32, terms: &[String], mark: u32) -> StyledText {
     let mut color = rgb(accent);
     color.a = 0.75;
     let style = HighlightStyle { color: Some(color.into()), ..Default::default() };
-    let hl = s
+    let mark = HighlightStyle { background_color: Some(rgb(mark).into()), ..Default::default() };
+    // 検索語の一致を先に取り、その上に重なる見えない文字の記号は、一致の強調を優先する
+    let hits = highlights(s, terms, mark);
+    let overlaps = |a: &Range<usize>| hits.iter().any(|(h, _)| a.start < h.end && h.start < a.end);
+    let mut hl: Vec<(Range<usize>, HighlightStyle)> = s
         .char_indices()
         .filter(|(_, ch)| matches!(ch, '↵' | '→' | '□' | '·' | '⍽' | '␍' | '␡') || ('\u{2400}'..='\u{241f}').contains(ch))
         .map(|(i, ch)| (i..i + ch.len_utf8(), style))
-        .collect::<Vec<_>>();
+        .filter(|(r, _)| !overlaps(r))
+        .collect();
+    hl.extend(hits.iter().cloned());
+    hl.sort_by_key(|(r, _)| r.start);
     StyledText::new(SharedString::from(s.to_string())).with_highlights(hl)
+}
+
+#[cfg(test)]
+mod focus_tests {
+    use super::*;
+
+    #[test]
+    fn focus_follows_match() {
+        let terms = vec!["確認".to_string()];
+        let long = format!("{}確認{}", "あ".repeat(80), "い".repeat(40));
+        let f = focus(&long, &terms);
+        assert!(f.starts_with('…') && f.contains("確認") && f.chars().count() < 80);
+        // 先頭付近の一致、語なし、一致なしは、そのまま
+        assert_eq!(focus("確認 してください", &terms), "確認 してください");
+        assert_eq!(focus(&long, &[]), long);
+        assert_eq!(focus("abc", &terms), "abc");
+    }
+
+    #[test]
+    fn highlights_cover_terms() {
+        let r = highlights("ＦＯＯ bar foo", &["foo".to_string()], HighlightStyle::default());
+        assert_eq!(r.len(), 2);
+    }
 }
