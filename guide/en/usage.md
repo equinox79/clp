@@ -47,7 +47,7 @@ You can also change the modifier for quick paste (default `Alt` / `⌥`) and whe
 
 Space-separated AND search. Differences in full-width/half-width, upper/lower case and hiragana/katakana are ignored.
 
-On Windows you can mix the following filters with words (not available on macOS yet).
+You can mix the following filters with words.
 
 | Syntax | Meaning | Example |
 |---|---|---|
@@ -80,7 +80,7 @@ The preview shows line breaks (`↵`), tabs (`→`), trailing spaces (`·`), ful
 - **Excluded apps**: in Settings → "History", register an executable name (an app name or Bundle ID on macOS) and copies from that app are not recorded. Apps you copied from recently are suggested.
 - **Pausing**: toggle it from the tray menu (it resets when you restart).
 - Copies carrying the "do not record" flag that **password managers** and similar apps set are not recorded either.
-- **Sensitive data** (Windows): text that looks like a card number (13–19 digits that pass the checksum; numbers inside sentences are ignored), a private key (`-----BEGIN … PRIVATE KEY-----`) or an access token (GitHub, AWS, Slack, Google, Anthropic, OpenAI, Stripe, GitLab, npm formats, or a JWT) is not recorded. This is on by default and can be turned off in Settings → "History". It is not perfect, so use "Excluded apps" for other secrets.
+- **Sensitive data**: text that looks like a card number (13–19 digits that pass the checksum; numbers inside sentences are ignored), a private key (`-----BEGIN … PRIVATE KEY-----`) or an access token (GitHub, AWS, Slack, Google, Anthropic, OpenAI, Stripe, GitLab, npm formats, or a JWT) is not recorded. This is on by default and can be turned off in Settings → "History". It is not perfect, so use "Excluded apps" for other secrets.
 - The **[safety filter](settings.md#safety-filter)** can also keep inappropriate text and images out of the history.
 
 ## Snippets
