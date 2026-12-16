@@ -9,6 +9,7 @@ on:
 
 # Windows は GPUI 版（gpui-proto/）、macOS はしばらく Tauri 版（src-tauri/）を配る。
 # v* タグのときは GitHub Releases に成果物を載せ、最後に両方をまとめた latest.json（アプリ内の更新用）を作る。
+# リリースは下書きで作り、全部そろってから公開する（途中で公開すると、アプリが見る latest/download/latest.json が 404 になる）。
 # 更新の署名は両方とも同じ鍵（TAURI_SIGNING_PRIVATE_KEY）なので、Tauri 版の利用者もそのまま GPUI 版へ更新できる。
 
 jobs:
@@ -24,12 +25,12 @@ jobs:
           v="${GITHUB_REF_NAME#v}"
           grep -q "^version = \"$v\"" gpui-proto/Cargo.toml || { echo "gpui-proto/Cargo.toml の version が $v ではありません"; exit 1; }
           grep -q "\"version\": \"$v\"" src-tauri/tauri.conf.json || { echo "src-tauri/tauri.conf.json の version が $v ではありません"; exit 1; }
-      - name: Create release
+      - name: Create draft release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 || \
-            gh release create "$GITHUB_REF_NAME" --title "clp $GITHUB_REF_NAME" \
+            gh release create "$GITHUB_REF_NAME" --draft --title "clp $GITHUB_REF_NAME" \
               --notes "更新内容は下の変更履歴を参照してください。インストール・更新の方法は README を参照。"
 
   windows:
@@ -134,7 +135,8 @@ jobs:
         with:
           tagName: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || '' }}
           releaseName: clp ${{ github.ref_name }}
-          releaseDraft: false
+          # true でないと下書きのリリースを見つけられず、別のリリースを作って公開してしまう
+          releaseDraft: true
           prerelease: false
           # latest.json は最後の updater-json ジョブで Windows とまとめて作る
           includeUpdaterJson: false
@@ -152,7 +154,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - name: Make latest.json
+      - name: Make latest.json and publish
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
@@ -176,3 +178,13 @@ jobs:
              }}' > ../latest.json
           cd .. && cat latest.json
           gh release upload "$tag" -R "$REPO" latest.json --clobber
+
+          # アプリの更新に要るファイルがそろっていることを確かめてから公開する
+          assets=$(gh release view "$tag" -R "$REPO" --json assets --jq '.assets[].name')
+          for f in "$win" "$mac" latest.json; do
+            grep -qxF -- "$f" <<< "$assets" || { echo "$f がリリースにありません"; exit 1; }
+          done
+          # 公開済みのリリースをやり直したときは、そのままにする
+          if [ "$(gh release view "$tag" -R "$REPO" --json isDraft --jq .isDraft)" = true ]; then
+            gh release edit "$tag" -R "$REPO" --draft=false
+          fi
