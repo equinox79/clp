@@ -142,7 +142,7 @@ fn apply(_u: &Update, data: &[u8]) -> Result<(), String> {
             .map_err(|e| e.to_string())?
             .flatten()
             .map(|e| e.path())
-            .find(|p| p.extension().is_some_and(|e| e == "app"))
+            .find(|p| p.is_dir() && p.extension().is_some_and(|e| e == "app"))
             .ok_or("更新ファイルに .app がありません")?;
         let old = work.join("old.app");
         std::fs::rename(&app, &old).map_err(|e| e.to_string())?;

@@ -47,7 +47,8 @@ EOF
 codesign --force --sign - "$APP"
 
 # アプリ内の更新用（中身は clp.app。latest.json の darwin-aarch64 から指す）
-tar -czf "$OUT/clp_${ARCH}.app.tar.gz" -C "$WORK" clp.app
+# macOS の tar は拡張属性を ._clp.app のような別ファイルにして混ぜる。更新のときに .app と取り違えるので、入れない
+COPYFILE_DISABLE=1 tar --no-xattrs --no-mac-metadata -czf "$OUT/clp_${ARCH}.app.tar.gz" -C "$WORK" clp.app
 
 # 配布用の dmg（clp.app と「アプリケーション」へのリンク）
 DMG_SRC="$WORK/dmg"
