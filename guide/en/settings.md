@@ -17,7 +17,7 @@ Open it from "Settings…" in the tray menu.
 - **Appearance**: theme (auto, 7 light, 3 dark), font size (small, standard, large, extra large), window shadow (macOS only; on by default), frosted glass (blurs what is behind the window; macOS: vibrancy / Windows: Acrylic) and its opacity (0–80%, default 25%)
 - **Keys**: assignment of in-window keys ([Keys](usage.md#keys))
 - **Snippets**: the editor
-- **History**: maximum number of items (default 3000), maximum size of one item (default 1024 KB), maximum number of images (default 100; 0 means none), excluded apps, search tips, reading text in images (OCR, Windows), excluding sensitive data (Windows), the safety filter, and deleting all history (pinned items are kept)
+- **History**: maximum number of items (default 3000), maximum size of one item (default 1024 KB), maximum number of images (default 100; 0 means none), excluded apps, search tips, reading text in images (OCR), excluding sensitive data (Windows), the safety filter, and deleting all history (pinned items are kept)
 - **About**: version, checking for updates, settings export / import
 
 "Near the text cursor" falls back to the mouse position in apps that don't expose the cursor position (Chrome, VS Code and so on).

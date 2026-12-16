@@ -27,7 +27,7 @@ It records what you copy, opens with a hotkey so you can search the history, and
 - **Search that handles Japanese** — Space-separated AND search. Ignores full-width/half-width, upper/lower case and hiragana/katakana.
 - **Search filters** (Windows) — Combine words with `app:chrome` `type:url` `date:7d` `re:regex`. The list shows the text around the match, and the preview highlights it.
 - **Image history** — Screenshots and copied images are recorded too. Pick from a thumbnail list with a large preview.
-- **Search text inside images** (Windows) — Reads text in images with the built-in Windows OCR so you can find an image by what it says. `Shift+Enter` pastes the recognized text.
+- **Search text inside images** — Reads text in images with the OCR built into the OS so you can find an image by what it says. `Shift+Enter` pastes the recognized text.
 - **Snippets** — Up to 30, with variables such as `{date}` and `{clipboard}`.
 - **Paste with formatting** — Trim whitespace, join into one line, upper/lower case.
 - **See invisible characters** — The preview marks line breaks, tabs, trailing spaces, full-width spaces and more.

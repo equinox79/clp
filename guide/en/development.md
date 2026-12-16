@@ -62,7 +62,7 @@ gpui-proto/src/       The app itself (GPUI; shared by Windows / macOS)
   mac.rs          macOS-specific parts (same functions; NSPasteboard, NSWorkspace, CGEvent, LaunchAgent)
   query.rs        parses the search syntax (app: type: date: re:) and cuts out the match area
   secret.rs       detects sensitive data (card numbers, private keys, tokens)
-  ocr.rs          reads text in images (Windows.Media.Ocr)
+  ocr.rs          reads text in images (ocr_win.rs: Windows.Media.Ocr / ocr_mac.rs: Vision)
   config.rs, theme.rs, clip.rs  settings, colors, clipboard
 gpui-proto/installer/ clp.nsi: the Windows NSIS installer (installs to the same place and uses the same uninstall info as the Tauri version)
                       macos.sh: builds the macOS .app / .dmg / update .app.tar.gz
