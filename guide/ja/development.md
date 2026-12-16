@@ -26,7 +26,7 @@ cargo build --release
 インストーラーは NSIS で作ります（`makensis` が必要）。
 
 ```powershell
-makensis /DVERSION=0.2.0 /DEXE=gpui-proto\target\release\clp.exe /DOUT=clp_0.2.0_x64-setup.exe gpui-proto\installer\clp.nsi
+makensis /DVERSION=0.2.2 /DEXE=gpui-proto\target\release\clp.exe /DOUT=clp_0.2.2_x64-setup.exe gpui-proto\installer\clp.nsi
 ```
 
 ### macOS（Tauri 版）
@@ -56,6 +56,9 @@ gpui-proto/src/       Windows 版（GPUI）
   tray.rs         トレイ
   updater.rs      アプリ内アップデート（latest.json と署名の確認）
   win.rs          Windows 依存部分（ホットキー、窓の位置、キー送信、自動起動）
+  query.rs        検索の書き方（app: type: date: re:）の解釈と一致場所の切り出し
+  secret.rs       機密データ（カード番号・秘密鍵・トークン）の判定
+  ocr.rs          画像の文字の読み取り（Windows.Media.Ocr）
   config.rs, theme.rs, clip.rs  設定・配色・クリップボード
 gpui-proto/installer/ NSIS インストーラー（Tauri 版と同じ場所・同じアンインストール情報に入れる）
 src/                  macOS 版のフロントエンド（素の HTML/JS、ビルド工程なし）
@@ -114,8 +117,8 @@ cargo test --release --manifest-path gpui-proto/Cargo.toml
 3. タグを打って push する
 
 ```sh
-git tag v0.2.0
-git push origin v0.2.0
+git tag v0.2.2
+git push origin v0.2.2
 ```
 
 ### 安全フィルターの画像モデル
