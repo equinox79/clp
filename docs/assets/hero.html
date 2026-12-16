@@ -36,8 +36,12 @@ mark{background:#ffe58a;color:inherit;border-radius:2px}
 .th{flex:none;width:58px;height:36px;background:#eef2f8;border-radius:4px;overflow:hidden;display:flex;align-items:center;justify-content:center}
 .th img{max-width:100%;max-height:100%}
 .back .pvi{border-left:1px solid #e6eaf1;background:#f4f6fa;display:flex;align-items:center;justify-content:center;padding:10px}
-.back .pvi img{width:100%;border-radius:4px;box-shadow:0 2px 8px #1a2a4a22}
-.front{left:590px;top:190px;width:600px}
+.back .pvi img{width:62%;border-radius:4px;box-shadow:0 2px 8px #1a2a4a22}
+.front{left:590px;top:214px;width:600px}
+.flt{color:#7a5cf0;background:#efeaff;border-radius:4px;padding:0 5px;margin-right:6px}
+.back .pvi{flex-direction:column;justify-content:flex-start;gap:8px}
+.ocr{align-self:stretch;font-size:11px;color:#5b6577;background:#fff;border:1px solid #e1e6ee;border-radius:6px;padding:4px 8px;line-height:1.4}
+.ocr b{color:#2f6df6;margin-right:6px;font-weight:700}
 </style></head><body>
 <div class="left">
   <div class="logo"><img src="../../app-icon.png" alt="">clp</div>
@@ -50,7 +54,7 @@ mark{background:#ffe58a;color:inherit;border-radius:2px}
   <div class="hd"><div class="in" style="color:#8a93a5" id="ph"></div><div class="tabs"><span id="b_h"></span><span class="on" id="b_i"></span><span id="b_s"></span></div></div>
   <div class="body">
     <div id="imgs"></div>
-    <div class="pvi"><img id="big" alt=""></div>
+    <div class="pvi"><div class="ocr"><b>OCR</b><span id="ocrt"></span></div><img id="big" alt=""></div>
   </div>
 </div>
 
@@ -65,12 +69,12 @@ mark{background:#ffe58a;color:inherit;border-radius:2px}
 const lang = new URLSearchParams(location.search).get('lang') || 'en';
 const T = {
   ja: { h1: '<em>軽快な</em><br>クリップボード<br>履歴ツール', lead: 'コピーした文字と画像を記録。<br>ホットキーで呼び出して、すぐ検索・貼り付け。',
-    tabs: ['履歴', '画像', '定型文'], ph: '検索', q: '請求',
+    tabs: ['履歴', '画像', '定型文'], ph: '検索', f: 'app:chrome', q: '請求', ocr: '請求書 No.2041　ご請求金額 ¥128,000', doc: ['請求書','No.2041','ご請求金額  ¥128,000'],
     rows: [['お世話になっております。 請求書を添付いたします。 ご確認ください。', '10:42'], ['2026年10月分 ご請求金額のご案内', '10:31'], ['請求先: 株式会社サンプル　経理部', '09:58'], ['https://example.com/invoice/seikyu?id=2041', '10:20']],
     pv: 'お世話になっております。<c>↵</c>\n<m>請求</m>書を添付いたします。<c>↵</c>\nご確認ください。<c>··</c>',
     kh: 'Enter 貼付　Tab 履歴/画像/定型文　Alt+数字 即貼　Shift+Enter 空白除去　Ctrl+Enter 1行化　Esc クリア' },
   en: { h1: '<em>Light and fast</em><br>clipboard<br>history tool.', lead: 'Records the text and images you copy.<br>Open it with a hotkey, search, and paste.',
-    tabs: ['History', 'Images', 'Snippets'], ph: 'Search', q: 'invoice',
+    tabs: ['History', 'Images', 'Snippets'], ph: 'Search', f: 'app:chrome', q: 'invoice', ocr: 'Invoice No.2041  Amount due $128,000', doc: ['Invoice','No.2041','Amount due  $128,000'],
     rows: [["Hi Taylor, I've attached the invoice. Please take a look.", '10:42'], ['Invoice for October 2026', '10:31'], ['https://example.com/invoice/2041?view=clip', '10:20'], ['Bill to: Sample Inc.　Accounting', '09:58']],
     pv: "Hi Taylor,<c>↵</c>\nI've attached the <m>invoice</m>.<c>↵</c>\nPlease take a look.<c>··</c>",
     kh: 'Enter Paste　Tab History/Images/Snippets　Alt+digit Quick paste　Shift+Enter Trim　Ctrl+Enter One line　Esc Clear' },
@@ -79,7 +83,7 @@ const $ = (i) => document.getElementById(i);
 $('h1').innerHTML = T.h1; $('lead').innerHTML = T.lead;
 ['h', 'i', 's'].forEach((k, n) => { $('b_' + k).textContent = T.tabs[n]; $('f_' + k).textContent = T.tabs[n]; });
 $('ph').textContent = T.ph;
-$('q').innerHTML = T.q + '<span class="cur"></span>';
+$('q').innerHTML = '<span class="flt">' + T.f + '</span>' + T.q + '<span class="cur"></span>';
 const hl = (s) => s.replace(new RegExp(T.q, 'gi'), (m) => `<mark>${m}</mark>`);
 $('rows').innerHTML = T.rows.map(([t, d], i) => `<div class="it${i ? '' : ' sel'}"><span class="t">${hl(t)}</span><span class="d">${d}</span></div>`).join('');
 $('pv').innerHTML = T.pv.replace(/<c>(.*?)<\/c>/g, '<span class="c">$1</span>').replace(/<m>(.*?)<\/m>/g, '<mark>$1</mark>');
@@ -92,7 +96,9 @@ const I = [
 ];
 const meta = [['1920 × 1080', '18:40'], ['1280 × 720', '18:31'], ['640 × 480', '17:12']];
 $('imgs').innerHTML = I.map((u, i) => `<div class="it${i ? '' : ' sel'}"><span class="th"><img src="${u}"></span><span class="t">${meta[i][0]}</span><span class="d">${meta[i][1]}</span></div>`).join('');
-$('big').src = I[0];
+I[0] = svg('<rect width="320" height="180" fill="#fff"/><rect width="320" height="26" fill="#2f6df6"/><text x="18" y="60" font-size="24" font-weight="700" font-family="sans-serif" fill="#1d2330">' + T.doc[0] + '</text><text x="18" y="86" font-size="14" font-family="sans-serif" fill="#5b6577">' + T.doc[1] + '</text><g fill="#c9d6f5"><rect x="18" y="104" width="250" height="7" rx="3"/><rect x="18" y="120" width="200" height="7" rx="3"/></g><text x="18" y="156" font-size="16" font-weight="700" font-family="sans-serif" fill="#2f6df6">' + T.doc[2] + '</text>');
+$('imgs').innerHTML = I.map((u, i) => `<div class="it${i ? '' : ' sel'}"><span class="th"><img src="${u}"></span><span class="t">${meta[i][0]}</span><span class="d">${meta[i][1]}</span></div>`).join('');
+$('big').src = I[0]; $('ocrt').textContent = T.ocr;
 </script>
 </body></html>
 
