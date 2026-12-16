@@ -11,7 +11,7 @@
 <p align="center">
   <a href="https://github.com/equinox79/clp/releases/latest"><b>Download</b></a> ·
   <a href="https://equinox79.github.io/clp/">Website (with a live demo)</a> ·
-  <a href="guide/ja/usage.md">Usage (Japanese)</a>
+  <a href="guide/en/usage.md">Usage</a>
 </p>
 
 <p align="center"><a href="README.md">日本語</a> · <b>English</b></p>
@@ -31,7 +31,7 @@ It records what you copy, opens with a hotkey so you can search the history, and
 - **Snippets** — Up to 30, with variables such as `{date}` and `{clipboard}`.
 - **Paste with formatting** — Trim whitespace, join into one line, upper/lower case.
 - **See invisible characters** — The preview marks line breaks, tabs, trailing spaces, full-width spaces and more.
-- **Keep out what you don't want kept** — Per-app exclusions, a pause switch, honoring password managers' "do not record" flag, automatic exclusion of card numbers, private keys and access tokens (Windows), and an optional [safety filter](guide/ja/settings.md#安全フィルター) (Japanese guide).
+- **Keep out what you don't want kept** — Per-app exclusions, a pause switch, honoring password managers' "do not record" flag, automatic exclusion of card numbers, private keys and access tokens (Windows), and an optional [safety filter](guide/en/settings.md#safety-filter).
 - **Make it yours** — 10 themes (7 light, 3 dark), frosted glass, remappable keys, 8 languages (more can be added).
 - **Light, and entirely local** — Written in Rust with [GPUI](https://www.gpui.rs/) (a GPU-drawn UI), no WebView, on both Windows and macOS. History is stored in a local SQLite database and never sent anywhere. In-app updates are supported.
 
@@ -49,7 +49,7 @@ Download the latest version from [Releases](https://github.com/equinox79/clp/rel
 - If Windows SmartScreen warns you, choose "More info" → "Run anyway".
 - On macOS, right-click → Open on first launch, then allow clp under "Privacy & Security → Accessibility".
 
-See [Install and update](guide/ja/install.md) (Japanese) for details.
+See [Install and update](guide/en/install.md) for details.
 
 ## Usage
 
@@ -59,15 +59,13 @@ See [Install and update](guide/ja/install.md) (Japanese) for details.
 
 ## Documentation
 
-The guides are currently available in Japanese only.
-
 | | |
 |---|---|
-| [Install and update](guide/ja/install.md) | Installing on Windows / macOS, in-app updates, uninstalling |
-| [Usage](guide/ja/usage.md) | All keys, search syntax, image history, snippets and variables |
-| [Settings and data](guide/ja/settings.md) | Settings, safety filter, backup, adding languages, data location, privacy |
-| [Troubleshooting](guide/ja/troubleshooting.md) | macOS refuses to open, paste doesn't work, warnings |
-| [For developers](guide/ja/development.md) | Building, code layout, tests, release process |
+| [Install and update](guide/en/install.md) | Installing on Windows / macOS, in-app updates, uninstalling |
+| [Usage](guide/en/usage.md) | All keys, search syntax, image history, snippets and variables |
+| [Settings and data](guide/en/settings.md) | Settings, safety filter, backup, adding languages, data location, privacy |
+| [Troubleshooting](guide/en/troubleshooting.md) | macOS refuses to open, paste doesn't work, warnings |
+| [For developers](guide/en/development.md) | Building, code layout, tests, release process |
 
 ## Contributing
 
@@ -78,7 +76,7 @@ cd gpui-proto
 cargo run --release
 ```
 
-Build requirements, code layout and the release flow are in the [developer guide](guide/ja/development.md). Bug reports and requests are welcome on [Issues](https://github.com/equinox79/clp/issues).
+Build requirements, code layout and the release flow are in the [developer guide](guide/en/development.md). Bug reports and requests are welcome on [Issues](https://github.com/equinox79/clp/issues).
 
 ## License
 

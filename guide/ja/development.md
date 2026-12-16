@@ -141,4 +141,4 @@ git push origin v0.2.2
 | `docs/` | 紹介ページ（GitHub Pages）。文言は `docs/lang.js` |
 | `docs/assets/` | README のアイキャッチ画像と、その元の `hero.html` |
 
-説明書を別の言語に訳すときは、`guide/ja/` をコピーして `guide/<言語コード>/`（例: `guide/en/`）を作り、`README.<言語コード>.md` を足して、各 README の先頭の言語リンクを更新します。
+説明書を別の言語に訳すときは、`guide/en/`（または `guide/ja/`）をコピーして `guide/<言語コード>/`（例: `guide/en/`）を作り、`README.<言語コード>.md` を足して、各 README の先頭の言語リンクを更新します。
