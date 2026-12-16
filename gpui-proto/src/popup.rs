@@ -18,7 +18,7 @@ use crate::config::{self, Config};
 use crate::store::{self, Row, fnv, fnv_bytes, normalize};
 use crate::text_input::{InputEvent, TextInput};
 use crate::theme::{self, Theme};
-use crate::{Shared, log, win};
+use crate::{Shared, log, os};
 
 actions!(
     clp,
@@ -123,7 +123,7 @@ impl Popup {
         // ほかの窓に移ったら隠す（設定でオフにできる）
         cx.observe_window_activation(window, move |this, window, _| {
             if this.shared.cfg().close_on_blur && !window.is_window_active() {
-                win::hide(this.hwnd);
+                os::hide(this.hwnd);
             }
         })
         .detach();
@@ -133,8 +133,8 @@ impl Popup {
         })
         .detach();
 
-        let hwnd = win::hwnd_of(window);
-        win::round_corners(hwnd);
+        let hwnd = os::hwnd_of(window);
+        os::round_corners(hwnd);
         let mut p = Self {
             shared,
             input,
@@ -236,9 +236,9 @@ impl Popup {
         if self.hwnd == 0 {
             return;
         }
-        if prev == self.hwnd {
+        if os::is_shown(self.hwnd, prev) {
             // 表示中にもう一度押したら閉じる
-            win::hide(self.hwnd);
+            os::hide(self.hwnd);
             return;
         }
         self.prev_window = prev;
@@ -254,14 +254,14 @@ impl Popup {
             gpui::WindowBackgroundAppearance::Opaque
         });
         let pos = self.shared.cfg().position.clone();
-        win::show_at(self.hwnd, &pos, crate::WIN_W, crate::WIN_H);
+        os::show_at(self.hwnd, &pos, crate::WIN_W, crate::WIN_H);
         window.focus(&self.input.focus_handle(cx), cx);
         window.refresh();
         cx.notify();
     }
 
     fn hide(&self) {
-        win::hide(self.hwnd);
+        os::hide(self.hwnd);
     }
 
     /// i 番目を貼り付ける（直前のアプリに戻して Ctrl+V を送る）
@@ -312,9 +312,9 @@ impl Popup {
         self.hide();
         let prev = self.prev_window;
         std::thread::spawn(move || {
-            win::restore_foreground(prev, Duration::from_millis(400));
+            os::restore_foreground(prev, Duration::from_millis(400));
             std::thread::sleep(Duration::from_millis(15));
-            win::send_paste();
+            os::send_paste();
         });
         cx.notify();
     }
@@ -567,7 +567,7 @@ impl Render for Popup {
 
         let preview = div()
             .overflow_hidden()
-            .font_family("Cascadia Mono")
+            .font_family(theme::MONO_FONT)
             .text_size(px(12.))
             .text_color(rgb(t.sub));
         let preview = match &self.preview {
@@ -657,7 +657,7 @@ impl Render for Popup {
             .on_action(cx.listener(|this, _: &Delete, _, cx| this.delete(cx)))
             .on_action(cx.listener(|this, _: &EditSnippets, _, _| {
                 if this.mode == Mode::Snippets {
-                    win::open_text(&this.shared.snips.lock().unwrap().path);
+                    os::open_text(&this.shared.snips.lock().unwrap().path);
                 }
             }))
             .on_action(cx.listener(|this, _: &Close, _, cx| this.close(cx)))
@@ -668,7 +668,7 @@ impl Render for Popup {
             .bg(theme::alpha(t.bg, op))
             .text_color(rgb(t.fg))
             .text_size(px(fs))
-            .font_family("Yu Gothic UI")
+            .font_family(theme::UI_FONT)
             .child(head)
             .child(body)
             .child(

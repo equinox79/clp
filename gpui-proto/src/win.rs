@@ -112,8 +112,13 @@ fn caret_pos() -> Option<(i32, i32)> {
     }
 }
 
-/// 前面アプリの実行ファイル名（小文字）。除外するアプリの判定用
-pub fn foreground_app() -> String {
+/// 前面アプリの実行ファイル名（小文字）。除外するアプリの判定用（mac.rs と形をそろえて Vec で返す）
+pub fn foreground_app() -> Vec<String> {
+    let s = foreground_exe();
+    if s.is_empty() { vec![] } else { vec![s] }
+}
+
+fn foreground_exe() -> String {
     use windows::Win32::Foundation::CloseHandle;
     use windows::Win32::System::Threading::{
         OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
@@ -188,6 +193,14 @@ pub fn open_folder(p: &std::path::Path) {
     let _ = std::fs::create_dir_all(p);
     let _ = std::process::Command::new("explorer.exe").arg(p).spawn();
 }
+
+/// 窓が出ているか（ホットキーを押したとき前面にあったのがこの窓か）
+pub fn is_shown(hwnd: isize, prev: isize) -> bool {
+    prev == hwnd
+}
+
+/// macOS 用（アクセシビリティの許可）。Windows では何もしない
+pub fn ensure_permissions() {}
 
 pub fn hide(hwnd: isize) {
     unsafe {

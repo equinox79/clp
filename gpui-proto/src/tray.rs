@@ -10,7 +10,7 @@ use gpui::App;
 use tray_icon::menu::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem};
 use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
 
-use crate::{Shared, win};
+use crate::{Shared, os};
 
 enum Cmd {
     Show,
@@ -50,7 +50,7 @@ pub fn start(sh: Arc<Shared>, show: UnboundedSender<(Instant, isize)>, cx: &mut 
     let m_show = MenuItem::with_id("show", sh.tr("tray.show"), true, None);
     let m_pause = CheckMenuItem::with_id("pause", sh.tr("tray.pause"), true, false, None);
     let m_snip = MenuItem::with_id("snip", sh.tr("tray.snippets"), true, None);
-    let m_auto = CheckMenuItem::with_id("auto", sh.tr("gen.auto_h"), true, win::autostart_enabled(), None);
+    let m_auto = CheckMenuItem::with_id("auto", sh.tr("gen.auto_h"), true, os::autostart_enabled(), None);
     let m_set = MenuItem::with_id("settings", sh.tr("tray.settings"), true, None);
     let m_upd = MenuItem::with_id("update", sh.tr("tray.update"), true, None);
     let m_quit = MenuItem::with_id("quit", sh.tr("tray.quit"), true, None);
@@ -84,7 +84,7 @@ pub fn start(sh: Arc<Shared>, show: UnboundedSender<(Instant, isize)>, cx: &mut 
         while let Some(cmd) = rx.next().await {
             match cmd {
                 Cmd::Show => {
-                    let _ = show.unbounded_send((Instant::now(), win::foreground()));
+                    let _ = show.unbounded_send((Instant::now(), os::foreground()));
                 }
                 Cmd::UpdateFound(v) => {
                     update = Some(v);
@@ -92,7 +92,7 @@ pub fn start(sh: Arc<Shared>, show: UnboundedSender<(Instant, isize)>, cx: &mut 
                 }
                 Cmd::Menu(id) => match id.as_str() {
                     "show" => {
-                        let _ = show.unbounded_send((Instant::now(), win::foreground()));
+                        let _ = show.unbounded_send((Instant::now(), os::foreground()));
                     }
                     "pause" => {
                         let on = !sh.paused.load(Ordering::SeqCst);
@@ -105,9 +105,9 @@ pub fn start(sh: Arc<Shared>, show: UnboundedSender<(Instant, isize)>, cx: &mut 
                         let _ = cx.update(|cx| crate::settings::open(sh2, Some(crate::settings::Page::Snip), cx));
                     }
                     "auto" => {
-                        let on = !win::autostart_enabled();
-                        win::set_autostart(on);
-                        m_auto.set_checked(win::autostart_enabled());
+                        let on = !os::autostart_enabled();
+                        os::set_autostart(on);
+                        m_auto.set_checked(os::autostart_enabled());
                     }
                     "settings" => {
                         let sh2 = sh.clone();
