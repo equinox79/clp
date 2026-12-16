@@ -31,7 +31,7 @@
 - 「いまの履歴を整理」で、すでに保存済みの履歴（ピン留め以外）から該当するものを削除できます。
 - 判定は完璧ではありません。見逃しや、無害なものを除外する誤判定があります。
 
-単語リストは [LDNOOBW](https://github.com/LDNOOBW/List-of-Dirty-Naughty-Obscene-and-Otherwise-Bad-Words)（CC BY 4.0、[`src-tauri/safety/LICENSE-LDNOOBW.txt`](../../src-tauri/safety/LICENSE-LDNOOBW.txt)）、画像モデルは [Marqo/nsfw-image-detection-384](https://huggingface.co/Marqo/nsfw-image-detection-384)（Apache-2.0）を ONNX に変換したものです。
+単語リストは [LDNOOBW](https://github.com/LDNOOBW/List-of-Dirty-Naughty-Obscene-and-Otherwise-Bad-Words)（CC BY 4.0、[`src-tauri/safety/LICENSE-LDNOOBW.txt`](../../src-tauri/safety/LICENSE-LDNOOBW.txt)）、画像モデルは [Marqo の画像分類モデル](https://huggingface.co/Marqo/nsfw-image-detection-384)（Apache-2.0）を ONNX に変換したものです。
 
 ## 設定のバックアップ（エクスポート / インポート）
 
