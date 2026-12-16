@@ -47,7 +47,7 @@ You can also change the modifier for quick paste (default `Alt` / `⌥`) and whe
 
 Space-separated AND search. Differences in full-width/half-width, upper/lower case and hiragana/katakana are ignored.
 
-On Windows you can mix the following filters with words (not available on macOS yet).
+You can mix the following filters with words.
 
 | Syntax | Meaning | Example |
 |---|---|---|
@@ -65,7 +65,7 @@ On Windows you can mix the following filters with words (not available on macOS 
 
 Screenshots and copied images are kept in the history too. Press `Tab` to switch to the "Images" tab: a list with thumbnails is on the left and a large preview on the right. `Enter` pastes the image as an image.
 
-- **Search by text inside images** (Windows): clp reads the text in copied images with the built-in Windows OCR, so you can find an image with the words you type in the search box. The list shows the beginning of the recognized text, and the full recognized text appears under the preview. `Shift+Enter` pastes the **recognized text** instead of the image (the other formatted pastes such as `Ctrl+Enter` work the same way). Recognition runs gradually in the background and also covers images saved earlier. The languages it can read are the OCR-capable languages installed in Windows (Settings → Time & language → Language & region). You can turn it off under Settings → "History".
+- **Search by text inside images**: clp reads the text in copied images with the OCR built into the OS, so you can find an image with the words you type in the search box. The list shows the beginning of the recognized text, and the full recognized text appears under the preview. `Shift+Enter` pastes the **recognized text** instead of the image (the other formatted pastes such as `Ctrl+Enter` work the same way). Recognition runs gradually in the background and also covers images saved earlier. On Windows it reads the OCR-capable languages you have installed (Settings → Time & language → Language & region); on macOS it reads Japanese, English and others (Japanese needs macOS 13 or later). You can turn it off under Settings → "History".
 - Pinning and deleting work the same as for text.
 - The maximum number of images can be changed in Settings → "History" (default 100; 0 means images are not recorded).
 - Images over 30 million pixels, or over 24 MB as PNG, are not recorded.
@@ -80,7 +80,7 @@ The preview shows line breaks (`↵`), tabs (`→`), trailing spaces (`·`), ful
 - **Excluded apps**: in Settings → "History", register an executable name (an app name or Bundle ID on macOS) and copies from that app are not recorded. Apps you copied from recently are suggested.
 - **Pausing**: toggle it from the tray menu (it resets when you restart).
 - Copies carrying the "do not record" flag that **password managers** and similar apps set are not recorded either.
-- **Sensitive data** (Windows): text that looks like a card number (13–19 digits that pass the checksum; numbers inside sentences are ignored), a private key (`-----BEGIN … PRIVATE KEY-----`) or an access token (GitHub, AWS, Slack, Google, Anthropic, OpenAI, Stripe, GitLab, npm formats, or a JWT) is not recorded. This is on by default and can be turned off in Settings → "History". It is not perfect, so use "Excluded apps" for other secrets.
+- **Sensitive data**: text that looks like a card number (13–19 digits that pass the checksum; numbers inside sentences are ignored), a private key (`-----BEGIN … PRIVATE KEY-----`) or an access token (GitHub, AWS, Slack, Google, Anthropic, OpenAI, Stripe, GitLab, npm formats, or a JWT) is not recorded. This is on by default and can be turned off in Settings → "History". It is not perfect, so use "Excluded apps" for other secrets.
 - The **[safety filter](settings.md#safety-filter)** can also keep inappropriate text and images out of the history.
 
 ## Snippets

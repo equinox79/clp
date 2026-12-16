@@ -18,8 +18,6 @@ mod i18n;
 mod safety;
 mod clip;
 mod config;
-/// 画像の文字読み取り。Windows 標準の OCR を使うので、Windows だけ
-#[cfg(windows)]
 mod ocr;
 mod popup;
 mod query;
@@ -230,7 +228,6 @@ fn capture_image(sh: &Shared) {
 
 /// 画像の文字読み取り。OCR がまだの画像を 1 枚ずつ処理する（新しくコピーした画像も、以前の版からの画像も同じ流れ）。
 /// 重い処理なので専用のスレッドで、他の作業の邪魔にならないよう間をあけて動かす
-#[cfg(windows)]
 fn start_ocr(sh: Arc<Shared>) {
     std::thread::spawn(move || {
         let mut failed: std::collections::HashSet<i64> = Default::default();
@@ -332,7 +329,6 @@ fn main() {
         update: Mutex::new(None),
     });
     start_monitor(sh.clone());
-    #[cfg(windows)]
     start_ocr(sh.clone());
 
     application().run(move |cx: &mut App| {

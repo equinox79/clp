@@ -1,15 +1,12 @@
-//! 画像の文字読み取り（OCR）。Windows 10 以降に入っている OCR（Windows.Media.Ocr）を使うので、
-//! 追加のダウンロードはなく、画像は端末の外に出ない。読める言語は、Windows に入れてある言語（設定 → 時刻と言語）による。
-use windows::Globalization::Language;
-use windows::Graphics::Imaging::{BitmapPixelFormat, SoftwareBitmap};
-use windows::Media::Ocr::OcrEngine;
-use windows::Storage::Streams::{DataWriter, InMemoryRandomAccessStream};
-use windows::Win32::System::WinRT::{RO_INIT_MULTITHREADED, RoInitialize};
-use windows::core::HSTRING;
-
+//! 画像の文字読み取り（OCR）。OS に入っている OCR を使うので、追加のダウンロードはなく、画像は端末の外に出ない。
+//! 読み取りそのものは OS ごとに分ける（Windows: ocr_win.rs / macOS: ocr_mac.rs。同じ名前の関数をそろえてある）。
 use std::sync::atomic::{AtomicU8, Ordering};
 
-/// 0 = まだ調べていない / 1 = 使える / 2 = 使えない（OCR の言語が入っていない）。画面から見るための印
+#[cfg_attr(windows, path = "ocr_win.rs")]
+#[cfg_attr(target_os = "macos", path = "ocr_mac.rs")]
+mod engine;
+
+/// 0 = まだ調べていない / 1 = 使える / 2 = 使えない（読める言語がない）。画面から見るための印
 static STATE: AtomicU8 = AtomicU8::new(0);
 
 /// この端末で OCR が使えるか（バックグラウンドの OCR が一度調べた結果。まだなら None）
@@ -23,54 +20,20 @@ pub fn state() -> Option<bool> {
 
 /// この端末で OCR が使えるか調べる（使える言語が 1 つもなければ false）。OCR のスレッドから呼ぶ
 pub fn available() -> bool {
-    init();
-    let ok = engine().is_some();
+    let ok = engine::ready();
     STATE.store(if ok { 1 } else { 2 }, Ordering::Relaxed);
     ok
-}
-
-fn init() {
-    // すでに初期化済みのスレッドでは失敗するが、そのまま使える
-    unsafe {
-        let _ = RoInitialize(RO_INIT_MULTITHREADED);
-    }
-}
-
-/// ユーザーの言語設定に合う OCR。なければ英語
-fn engine() -> Option<OcrEngine> {
-    OcrEngine::TryCreateFromUserProfileLanguages()
-        .ok()
-        .or_else(|| Language::CreateLanguage(&HSTRING::from("en-US")).ok().and_then(|l| OcrEngine::TryCreateFromLanguage(&l).ok()))
 }
 
 /// RGBA の画像から文字を読み取る。読めなかったら None、文字がなければ Some("")。
 /// 重いので、必ずバックグラウンドのスレッドで呼ぶこと
 pub fn recognize(w: usize, h: usize, rgba: &[u8]) -> Option<String> {
-    init();
-    let eng = engine()?;
-    let max = OcrEngine::MaxImageDimension().ok()? as usize;
-    // 大きすぎる画像は縮める（上限を超えると OCR が失敗する）
-    let (w, h, bgra) = if w > max || h > max {
-        let k = (max as f32 / w as f32).min(max as f32 / h as f32);
-        let (nw, nh) = (((w as f32 * k) as u32).max(1), ((h as f32 * k) as u32).max(1));
-        let img = image::RgbaImage::from_raw(w as u32, h as u32, rgba.to_vec())?;
-        let small = image::imageops::resize(&img, nw, nh, image::imageops::FilterType::Triangle).into_raw();
-        (nw as usize, nh as usize, small)
-    } else {
-        (w, h, rgba.to_vec())
-    };
-    // RGBA → BGRA
-    let mut bgra = bgra;    for px in bgra.chunks_exact_mut(4) {
-        px.swap(0, 2);
-    }
-    let stream = InMemoryRandomAccessStream::new().ok()?;
-    let writer = DataWriter::CreateDataWriter(&stream).ok()?;
-    writer.WriteBytes(&bgra).ok()?;
-    let buf = writer.DetachBuffer().ok()?;
-    let bmp = SoftwareBitmap::CreateCopyFromBuffer(&buf, BitmapPixelFormat::Bgra8, w as i32, h as i32).ok()?;
-    // 完了まで待つ（バックグラウンドのスレッドなので、止まっても画面には影響しない）
-    let res = eng.RecognizeAsync(&bmp).ok()?.join().ok()?;
-    Some(clean(&res.Text().ok()?.to_string_lossy()))
+    engine::read(w, h, rgba).map(|t| clean_lines(&t))
+}
+
+/// 行ごとに整える（行をまたいで直すと、次の行の箇条書きの「-」まで伸ばし棒にしてしまう）
+fn clean_lines(s: &str) -> String {
+    s.lines().map(clean).collect::<Vec<_>>().join("\n").trim().to_string()
 }
 
 /// 日本語は OCR が文字ごとに空白を入れるので、日本語の文字どうしの間の空白は取り除く
@@ -105,6 +68,11 @@ mod tests {
         assert_eq!(clean("  a b \n"), "a b");
         assert_eq!(clean("ク リ ッ プ ホ - ド 履 歴 ツ - ル"), "クリップホード履歴ツール");
         assert_eq!(clean("A-B 12-34"), "A-B 12-34");
+    }
+
+    #[test]
+    fn clean_keeps_lines() {
+        assert_eq!(clean_lines("買い物 リ ス ト\n- ツ - ル\n- b \n"), "買い物リスト\n- ツール\n- b");
     }
 
     /// 実機で OCR の呼び出しが通ることの確認（`cargo test ocr -- --ignored`）。白い画像には文字がないので、空文字が返る

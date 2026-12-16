@@ -53,6 +53,11 @@ gpui_platform = { git = "https://github.com/zed-industries/zed", rev = "27836118
 objc2 = "0.6"
 core-graphics = "0.24"
 global-hotkey = "0.11"
+# 画像の文字読み取り（Vision）
+objc2-vision = { version = "0.3.2", default-features = false, features = ["std", "objc2-core-graphics", "VNObservation", "VNRecognizeTextRequest", "VNRequest", "VNRequestHandler", "VNTypes"] }
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSArray", "NSDictionary", "NSError", "NSLocale", "NSString"] }
+objc2-core-foundation = { version = "0.3.2", default-features = false, features = ["std", "CFData"] }
+objc2-core-graphics = { version = "0.3.2", default-features = false, features = ["std", "CGColorSpace", "CGDataProvider", "CGImage"] }
 # アプリ内の更新（.app.tar.gz の展開）
 flate2 = "1"
 tar = "0.4"

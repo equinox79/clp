@@ -62,7 +62,7 @@ gpui-proto/src/       アプリ本体（GPUI。Windows / macOS 共通）
   mac.rs          macOS 依存部分（同じ関数群。NSPasteboard、NSWorkspace、CGEvent、LaunchAgent）
   query.rs        検索の書き方（app: type: date: re:）の解釈と一致場所の切り出し
   secret.rs       機密データ（カード番号・秘密鍵・トークン）の判定
-  ocr.rs          画像の文字の読み取り（Windows.Media.Ocr）
+  ocr.rs          画像の文字の読み取り（ocr_win.rs: Windows.Media.Ocr / ocr_mac.rs: Vision）
   config.rs, theme.rs, clip.rs  設定・配色・クリップボード
 gpui-proto/installer/ clp.nsi: Windows の NSIS インストーラー（Tauri 版と同じ場所・同じアンインストール情報に入れる）
                       macos.sh: macOS の .app / .dmg / 更新用 .app.tar.gz を作る

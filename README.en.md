@@ -25,13 +25,13 @@ It records what you copy, opens with a hotkey so you can search the history, and
 
 - **Open fast, paste fast** — `Ctrl+Alt+V` (`⌃⌥V` on macOS) opens the window, `Enter` pastes into the previous app. `Alt+digit` pastes one of the top 10 items instantly.
 - **Search that handles Japanese** — Space-separated AND search. Ignores full-width/half-width, upper/lower case and hiragana/katakana.
-- **Search filters** (Windows) — Combine words with `app:chrome` `type:url` `date:7d` `re:regex`. The list shows the text around the match, and the preview highlights it.
+- **Search filters** — Combine words with `app:chrome` `type:url` `date:7d` `re:regex`. The list shows the text around the match, and the preview highlights it.
 - **Image history** — Screenshots and copied images are recorded too. Pick from a thumbnail list with a large preview.
-- **Search text inside images** (Windows) — Reads text in images with the built-in Windows OCR so you can find an image by what it says. `Shift+Enter` pastes the recognized text.
+- **Search text inside images** — Reads text in images with the OCR built into the OS so you can find an image by what it says. `Shift+Enter` pastes the recognized text.
 - **Snippets** — Up to 30, with variables such as `{date}` and `{clipboard}`.
 - **Paste with formatting** — Trim whitespace, join into one line, upper/lower case.
 - **See invisible characters** — The preview marks line breaks, tabs, trailing spaces, full-width spaces and more.
-- **Keep out what you don't want kept** — Per-app exclusions, a pause switch, honoring password managers' "do not record" flag, automatic exclusion of card numbers, private keys and access tokens (Windows), and an optional [safety filter](guide/en/settings.md#safety-filter).
+- **Keep out what you don't want kept** — Per-app exclusions, a pause switch, honoring password managers' "do not record" flag, automatic exclusion of card numbers, private keys and access tokens, and an optional [safety filter](guide/en/settings.md#safety-filter).
 - **Make it yours** — 10 themes (7 light, 3 dark), frosted glass, remappable keys, 8 languages (more can be added).
 - **Light, and entirely local** — Written in Rust with [GPUI](https://www.gpui.rs/) (a GPU-drawn UI), no WebView, on both Windows and macOS. History is stored in a local SQLite database and never sent anywhere. In-app updates are supported.
 
