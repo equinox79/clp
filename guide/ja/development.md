@@ -136,7 +136,7 @@ git push origin v0.2.2
 
 | 場所 | 内容 |
 |---|---|
-| `README.md` | 概要・導入・ドキュメントへの入口 |
+| `README.md` / `README.en.md` | 概要・導入・ドキュメントへの入口（日本語 / 英語） |
 | `guide/<言語>/` | 説明書（インストール、使い方、設定、トラブルシューティング、開発者向け） |
 | `docs/` | 紹介ページ（GitHub Pages）。文言は `docs/lang.js` |
 | `docs/assets/` | README のアイキャッチ画像と、その元の `hero.html` |

@@ -14,7 +14,7 @@
   <a href="guide/ja/usage.md">使い方</a>
 </p>
 
-<p align="center"><b>日本語</b></p>
+<p align="center"><b>日本語</b> · <a href="README.en.md">English</a></p>
 
 # clp
 
