@@ -27,6 +27,31 @@ pub struct Query {
     re: Option<Option<Regex>>,
 }
 
+/// 一覧やプレビューで強調する一致。語（正規化済み）と、re: の正規表現
+#[derive(Clone, Default)]
+pub struct Marks {
+    pub terms: Vec<String>,
+    pub re: Option<Regex>,
+}
+
+impl Marks {
+    pub fn is_empty(&self) -> bool {
+        self.terms.iter().all(|t| t.is_empty()) && self.re.is_none()
+    }
+
+    /// 正規化した本文の中で一致するバイト範囲（重なることがある）。長さ 0 の一致（`^` など）は数えない
+    pub fn ranges(&self, norm: &str) -> Vec<std::ops::Range<usize>> {
+        let mut out = vec![];
+        for t in self.terms.iter().filter(|t| !t.is_empty()) {
+            out.extend(norm.match_indices(t.as_str()).map(|(p, _)| p..p + t.len()));
+        }
+        if let Some(re) = &self.re {
+            out.extend(re.find_iter(norm).filter(|m| !m.is_empty()).map(|m| m.range()));
+        }
+        out
+    }
+}
+
 fn day_start(d: NaiveDate) -> Option<i64> {
     let dt = d.and_hms_opt(0, 0, 0)?;
     Some(Local.from_local_datetime(&dt).earliest()?.timestamp_millis())
@@ -134,9 +159,9 @@ fn kind_of(norm: &str) -> Option<Kind> {
 }
 
 impl Query {
-    /// 検索に使う語（正規化済み）。一覧で一致箇所を見せるのに使う
-    pub fn terms(&self) -> &[String] {
-        &self.terms
+    /// 一覧やプレビューで一致箇所を見せるための、語と正規表現
+    pub fn marks(&self) -> Marks {
+        Marks { terms: self.terms.clone(), re: self.re.clone().flatten() }
     }
 
     /// 絞り込みも正規表現もない、空の検索か（テスト用）
@@ -169,8 +194,8 @@ impl Query {
 }
 
 /// 一致した語が行の先頭から遠いとき、一致箇所の少し手前から始まる表示用の文字を作る（先頭付近なら None）。
-/// `head` は本文の先頭部分、`terms` は正規化済みの語。語は正規化した本文で探し、元の文字の位置に戻す
-pub fn snippet(head: &str, terms: &[String]) -> Option<String> {
+/// `head` は本文の先頭部分。語・正規表現は正規化した本文で探し、元の文字の位置に戻す
+pub fn snippet(head: &str, marks: &Marks) -> Option<String> {
     const LEAD: usize = 12; // 一致の手前に残す文字数
     let mut norm = String::new();
     let mut origin: Vec<usize> = Vec::new(); // 正規化した本文の各バイト → 元の文字の番号
@@ -180,7 +205,7 @@ pub fn snippet(head: &str, terms: &[String]) -> Option<String> {
         origin.extend(std::iter::repeat(i).take(n.len()));
         norm.push_str(&n);
     }
-    let pos = terms.iter().filter(|t| !t.is_empty()).filter_map(|t| norm.find(t.as_str())).min()?;
+    let pos = marks.ranges(&norm).into_iter().map(|r| r.start).min()?;
     let at = *origin.get(pos)?;
     if at <= LEAD {
         return None;
@@ -195,6 +220,9 @@ mod tests {
 
     fn probe<'a>(norm: &'a str, app: &'a str, last_used: i64) -> Probe<'a> {
         Probe { norm, app, last_used }
+    }
+    fn words(w: &[&str]) -> Marks {
+        Marks { terms: w.iter().map(|s| s.to_string()).collect(), re: None }
     }
     fn now() -> i64 {
         Local::now().timestamp_millis()
@@ -356,18 +384,21 @@ mod tests {
     #[test]
     fn snippet_shows_match_area() {
         let long = format!("{}確認{}", "あ".repeat(60), "い".repeat(60));
-        let s = snippet(&long, &["確認".to_string()]).unwrap();
+        let s = snippet(&long, &words(&["確認"])).unwrap();
         assert!(s.starts_with('…') && s.contains("確認"));
         assert!(s.chars().count() < 120);
         // 先頭付近の一致は、そのまま（None）
-        assert_eq!(snippet("確認してください", &["確認".to_string()]), None);
+        assert_eq!(snippet("確認してください", &words(&["確認"])), None);
         // 全角・大文字小文字の違いを越えて探し、元の文字で返す
         let t = format!("{}ＦＯＯ bar", "x".repeat(40));
-        let s = snippet(&t, &["foo".to_string()]).unwrap();
+        let s = snippet(&t, &words(&["foo"])).unwrap();
         assert!(s.contains("ＦＯＯ"));
         // 一致がなければ None。改行は ⏎ に
-        assert_eq!(snippet("abc", &["zzz".to_string()]), None);
+        assert_eq!(snippet("abc", &words(&["zzz"])), None);
         let m = format!("{}\nx\ny z", "a".repeat(30));
-        assert!(snippet(&m, &["y".to_string()]).unwrap().contains('⏎'));
+        assert!(snippet(&m, &words(&["y"])).unwrap().contains('⏎'));
+        // 正規表現の一致も、その手前から見せる
+        let r = snippet(&format!("{}id=98765", "あ".repeat(30)), &parse(r"re:id=\d+").marks()).unwrap();
+        assert!(r.starts_with('…') && r.contains("id=98765"));
     }
 }
