@@ -4,6 +4,7 @@ use std::cell::RefCell;
 use std::ffi::{CStr, c_char};
 use std::path::Path;
 use std::process::Command;
+use std::sync::atomic::{AtomicIsize, Ordering};
 use std::time::{Duration, Instant};
 
 use core_graphics::event::{CGEvent, CGEventFlags, CGEventTapLocation};
@@ -14,7 +15,7 @@ use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
 use objc2::encode::{Encode, Encoding};
 use objc2::rc::autoreleasepool;
 use objc2::runtime::{AnyObject, Bool};
-use objc2::{class, msg_send};
+use objc2::{class, msg_send, sel};
 
 #[link(name = "ApplicationServices", kind = "framework")]
 unsafe extern "C" {
@@ -139,6 +140,21 @@ pub fn show_at(hwnd: isize, position: &str, lw: f32, lh: f32) {
         let r = Rect { origin: Point { x, y }, size: Size { w, h } };
         let win = obj(hwnd);
         let _: () = msg_send![win, setFrame: r, display: Bool::YES];
+        // 呼び出す窓は GPUI では「前のアプリをアクティブにしたまま出るパネル」なので、キーは届いても日本語入力（IME）が
+        // 前のアプリに残る。clp をアクティブにしてから出し、閉じるときに前のアプリへ戻す（hide）
+        let me = std::process::id() as isize;
+        let front = foreground();
+        if front != me {
+            PREV_APP.store(front, Ordering::SeqCst);
+        }
+        let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
+        // macOS 14 からの activate はすぐ効く。それより前は activateIgnoringOtherApps:
+        let modern: Bool = msg_send![app, respondsToSelector: sel!(activate)];
+        if modern.as_bool() {
+            let _: () = msg_send![app, activate];
+        } else {
+            let _: () = msg_send![app, activateIgnoringOtherApps: Bool::YES];
+        }
         let _: () = msg_send![win, makeKeyAndOrderFront: nil()];
         let _: () = msg_send![win, orderFrontRegardless];
         let _: () = msg_send![win, invalidateShadow];
@@ -161,13 +177,29 @@ pub fn is_shown(hwnd: isize, _prev: isize) -> bool {
     }
 }
 
+/// 窓を出す前に前面だったアプリのプロセス ID（閉じたときにそこへ戻す）
+static PREV_APP: AtomicIsize = AtomicIsize::new(0);
+
 pub fn hide(hwnd: isize) {
     if hwnd == 0 {
         return;
     }
-    unsafe {
+    autoreleasepool(|_| unsafe {
         let _: () = msg_send![obj(hwnd), orderOut: nil()];
-    }
+        // clp がアクティブなまま閉じたとき（Esc、貼り付け、もう一度ホットキー）は、前のアプリに戻す。
+        // ほかのアプリをクリックして閉じたときは、そのアプリがもうアクティブなので何もしない
+        let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
+        let active: Bool = msg_send![app, isActive];
+        let prev = PREV_APP.load(Ordering::SeqCst);
+        if active.as_bool() && prev != 0 {
+            let ra: *mut AnyObject =
+                msg_send![class!(NSRunningApplication), runningApplicationWithProcessIdentifier: prev as i32];
+            if !ra.is_null() {
+                // NSApplicationActivateIgnoringOtherApps
+                let _: Bool = msg_send![ra, activateWithOptions: 2usize];
+            }
+        }
+    });
 }
 
 /// 最前面アプリのプロセス ID
