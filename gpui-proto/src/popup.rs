@@ -14,6 +14,7 @@ use gpui::{
 };
 
 use crate::clip::{self, Xform};
+use crate::query::Marks;
 use crate::config::{self, Config};
 use crate::store::{self, Row, fnv, fnv_bytes, normalize};
 use crate::text_input::{InputEvent, TextInput};
@@ -77,7 +78,8 @@ pub struct Popup {
     mode: Mode,
     rows: Vec<Row>,
     /// いまの検索の語（正規化済み）。一覧とプレビューで一致箇所を強調するのに使う
-    terms: Vec<String>,
+    /// 一覧・プレビューで強調する一致
+    marks: Marks,
     sel: usize,
     preview: Preview,
     /// 画像タブのサムネイル（id ごとに一度だけデコード）
@@ -140,7 +142,7 @@ impl Popup {
             input,
             mode: Mode::History,
             rows: vec![],
-            terms: vec![],
+            marks: Marks::default(),
             sel: 0,
             preview: Preview::None,
             thumbs: HashMap::new(),
@@ -164,16 +166,20 @@ impl Popup {
     /// 今のタブと検索語で一覧を作り直す
     fn refresh(&mut self, cx: &mut Context<Self>) {
         let q = self.query(cx);
-        self.terms = if self.mode == Mode::History { crate::query::parse(&q).terms().to_vec() } else { store::terms(&q) };
+        self.marks = if self.mode == Mode::History {
+            crate::query::parse(&q).marks()
+        } else {
+            Marks { terms: store::terms(&q), re: None }
+        };
         self.rows = match self.mode {
             Mode::History => {
                 let qq = crate::query::parse(&q);
                 let st = self.shared.store.lock().unwrap();
                 let mut rows = st.search_with(|p| qq.matches(p));
                 // 一致した語が行の先頭から遠いときは、一致箇所が見える位置から表示する
-                if !qq.terms().is_empty() {
+                if !self.marks.is_empty() {
                     for r in &mut rows {
-                        if let Some(s) = st.head(r.id).and_then(|h| crate::query::snippet(&h, qq.terms())) {
+                        if let Some(s) = st.head(r.id).and_then(|h| crate::query::snippet(&h, &self.marks)) {
                             r.preview = s;
                         }
                     }
@@ -205,7 +211,7 @@ impl Popup {
                 // プレビュー欄（約 300×330）の 2 倍まで縮める（高 DPI でもぼやけない大きさ）
                 Mode::Images => {
                     let s = self.shared.store.lock().unwrap();
-                    let text = focus(&visible(&s.get_ocr(r.id).unwrap_or_default()), &self.terms);
+                    let text = focus(&visible(&s.get_ocr(r.id).unwrap_or_default()), &self.marks);
                     s.get_image(r.id)
                         .and_then(|png| clip::render_image(&png, 640, 680))
                         .map(|im| Preview::Image(Arc::new(im), text))
@@ -213,11 +219,11 @@ impl Popup {
                 }
                 Mode::History => Preview::Text(focus(
                     &self.shared.store.lock().unwrap().get_text(r.id).map(|t| visible(&t)).unwrap_or_default(),
-                    &self.terms,
+                    &self.marks,
                 )),
                 Mode::Snippets => Preview::Text(focus(
                     &self.shared.snips.lock().unwrap().get(r.id).map(|s| visible(&s.body)).unwrap_or_default(),
-                    &self.terms,
+                    &self.marks,
                 )),
             },
         };
@@ -384,11 +390,11 @@ impl Popup {
         theme::get(&self.shared.cfg().theme, self.os_dark)
     }
 
-    fn render_row(&self, ix: usize, terms: &[String], t: &Theme, fs: f32) -> gpui::Stateful<gpui::Div> {
+    fn render_row(&self, ix: usize, marks: &Marks, t: &Theme, fs: f32) -> gpui::Stateful<gpui::Div> {
         let r = &self.rows[ix];
         let no = if self.mode == Mode::Snippets && ix < 10 { format!("{}", (ix + 1) % 10) } else { String::new() };
         let mark = HighlightStyle { background_color: Some(rgb(t.mark).into()), ..Default::default() };
-        let hl = |s: &str| StyledText::new(SharedString::from(s.to_string())).with_highlights(highlights(s, terms, mark));
+        let hl = |s: &str| StyledText::new(SharedString::from(s.to_string())).with_highlights(highlights(s, marks, mark));
         let row_h = if self.mode == Mode::Images { 48. } else { (fs * 1.4 + 10.).round() };
         div()
             .id(("row", ix))
@@ -485,7 +491,7 @@ impl Render for Popup {
         let fs = cfg.font_size.clamp(10, 28) as f32;
         // すりガラスのときは背景を半透明にして、OS のぼかしを透かす
         let op = if cfg.glass { (100 - cfg.glass_transparency.min(80)) as f32 / 100. } else { 1. };
-        let terms = self.terms.clone();
+        let marks = self.marks.clone();
         let count = self.rows.len();
         let tab = |id: &'static str, key: &str, m: Mode, cx: &mut Context<Self>| {
             let on = self.mode == m;
@@ -557,7 +563,7 @@ impl Render for Popup {
                 "rows",
                 count,
                 cx.processor(move |this, range: Range<usize>, _, _| {
-                    range.map(|ix| this.render_row(ix, &terms, &t, fs)).collect::<Vec<_>>()
+                    range.map(|ix| this.render_row(ix, &marks, &t, fs)).collect::<Vec<_>>()
                 }),
             )
             .track_scroll(&self.scroll)
@@ -572,7 +578,7 @@ impl Render for Popup {
             .text_color(rgb(t.sub));
         let preview = match &self.preview {
             Preview::None => preview,
-            Preview::Text(s) => preview.px(px(14.)).py(px(8.)).child(styled_preview(s, t.accent, &self.terms, t.mark)),
+            Preview::Text(s) => preview.px(px(14.)).py(px(8.)).child(styled_preview(s, t.accent, &self.marks, t.mark)),
             Preview::Image(im, text) => preview
                 .p(px(8.))
                 .flex()
@@ -599,7 +605,7 @@ impl Render for Popup {
                             .border_t_1()
                             .border_color(rgb(t.line))
                             .text_size(px(12.))
-                            .child(styled_preview(text, t.accent, &self.terms, t.mark)),
+                            .child(styled_preview(text, t.accent, &self.marks, t.mark)),
                     )
                 }),
         };
@@ -720,8 +726,8 @@ fn when(ts: i64) -> String {
 }
 
 /// 検索語に一致する部分（元の文字列のバイト範囲）。1文字ずつ正規化して対応をとる
-fn highlights(text: &str, terms: &[String], style: HighlightStyle) -> Vec<(Range<usize>, HighlightStyle)> {
-    if terms.is_empty() {
+fn highlights(text: &str, marks: &Marks, style: HighlightStyle) -> Vec<(Range<usize>, HighlightStyle)> {
+    if marks.is_empty() {
         return vec![];
     }
     let mut norm = String::new();
@@ -734,12 +740,10 @@ fn highlights(text: &str, terms: &[String], style: HighlightStyle) -> Vec<(Range
         norm.push_str(&n);
     }
     let mut hit = vec![false; text.len()];
-    for t in terms {
-        for (p, _) in norm.match_indices(t.as_str()) {
-            for k in p..p + t.len() {
-                for b in map[k].clone() {
-                    hit[b] = true;
-                }
+    for r in marks.ranges(&norm) {
+        for k in r {
+            for b in map[k].clone() {
+                hit[b] = true;
             }
         }
     }
@@ -795,11 +799,11 @@ fn visible(t: &str) -> String {
 }
 
 /// プレビューが長い文章の途中の一致を見せられるよう、一致箇所の少し手前から表示する（先頭付近なら、そのまま）
-fn focus(vis: &str, terms: &[String]) -> String {
+fn focus(vis: &str, marks: &Marks) -> String {
     const LEAD: usize = 25; // 一致の手前に残す文字数
     const NEAR: usize = 50; // 先頭からこの文字数以内の一致は、切らずにそのまま見せる
     let dummy = HighlightStyle::default();
-    let Some((r, _)) = highlights(vis, terms, dummy).into_iter().next() else { return vis.to_string() };
+    let Some((r, _)) = highlights(vis, marks, dummy).into_iter().next() else { return vis.to_string() };
     let at = vis[..r.start].chars().count();
     if at <= NEAR {
         return vis.to_string();
@@ -808,13 +812,13 @@ fn focus(vis: &str, terms: &[String]) -> String {
     format!("…{rest}")
 }
 
-fn styled_preview(s: &str, accent: u32, terms: &[String], mark: u32) -> StyledText {
+fn styled_preview(s: &str, accent: u32, marks: &Marks, mark: u32) -> StyledText {
     let mut color = rgb(accent);
     color.a = 0.75;
     let style = HighlightStyle { color: Some(color.into()), ..Default::default() };
     let mark = HighlightStyle { background_color: Some(rgb(mark).into()), ..Default::default() };
     // 検索語の一致を先に取り、その上に重なる見えない文字の記号は、一致の強調を優先する
-    let hits = highlights(s, terms, mark);
+    let hits = highlights(s, marks, mark);
     let overlaps = |a: &Range<usize>| hits.iter().any(|(h, _)| a.start < h.end && h.start < a.end);
     let mut hl: Vec<(Range<usize>, HighlightStyle)> = s
         .char_indices()
@@ -833,19 +837,52 @@ mod focus_tests {
 
     #[test]
     fn focus_follows_match() {
-        let terms = vec!["確認".to_string()];
+        let terms = words(&["確認"]);
         let long = format!("{}確認{}", "あ".repeat(80), "い".repeat(40));
         let f = focus(&long, &terms);
         assert!(f.starts_with('…') && f.contains("確認") && f.chars().count() < 80);
         // 先頭付近の一致、語なし、一致なしは、そのまま
         assert_eq!(focus("確認 してください", &terms), "確認 してください");
-        assert_eq!(focus(&long, &[]), long);
+        assert_eq!(focus(&long, &Marks::default()), long);
         assert_eq!(focus("abc", &terms), "abc");
     }
 
     #[test]
     fn highlights_cover_terms() {
-        let r = highlights("ＦＯＯ bar foo", &["foo".to_string()], HighlightStyle::default());
+        let r = highlights("ＦＯＯ bar foo", &words(&["foo"]), HighlightStyle::default());
         assert_eq!(r.len(), 2);
+    }
+
+    fn words(w: &[&str]) -> Marks {
+        Marks { terms: w.iter().map(|s| s.to_string()).collect(), re: None }
+    }
+
+    fn regex(q: &str) -> Marks {
+        crate::query::parse(q).marks()
+    }
+
+    /// 強調された部分の文字
+    fn marked(text: &str, m: &Marks) -> Vec<String> {
+        highlights(text, m, HighlightStyle::default()).into_iter().map(|(r, _)| text[r].to_string()).collect()
+    }
+
+    #[test]
+    fn highlights_cover_regex() {
+        // 正規化した本文（全角→半角・カタカナ→ひらがな）で一致を探し、元の文字に色を付ける
+        assert_eq!(marked("注文 ＡＢ-１２３ と AB-45", &regex(r"re:ab-\d+")), ["ＡＢ-１２３", "AB-45"]);
+        assert_eq!(marked("カタカナとかたかな", &regex("re:かた")), ["カタ", "かた"]);
+        // 語と正規表現の両方
+        assert_eq!(marked("foo 2026-12-18 bar", &regex(r"foo re:\d{4}-\d\d-\d\d")), ["foo", "2026-12-18"]);
+        // 長さ 0 の一致は色を付けない。書き方が不正な正規表現も同じ
+        assert!(marked("abc", &regex("re:^")).is_empty());
+        assert!(marked("abc", &regex("re:x*")).is_empty());
+        assert!(marked("a(b", &regex("re:(")).is_empty());
+    }
+
+    #[test]
+    fn focus_follows_regex() {
+        let long = format!("{}No.4567{}", "あ".repeat(80), "い".repeat(40));
+        let f = focus(&long, &regex(r"re:no\.\d+"));
+        assert!(f.starts_with('…') && f.contains("No.4567"));
     }
 }
